@@ -1,0 +1,463 @@
+import { Test } from '@nestjs/testing';
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import sharp from 'sharp';
+import { PDFDocument } from 'pdf-lib';
+import { AppModule } from '../src/app.module';
+import { DatabaseService } from '../src/database/database.service';
+
+describe('Print Hub Complete End-to-End Workflows', () => {
+  let app: INestApplication;
+  let db: DatabaseService;
+
+  let shop1Token: string;
+  let staff1Token: string;
+  let shop2Token: string;
+  let adminToken: string;
+
+  let samplePng: Buffer;
+  let samplePdf: Buffer;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    await app.init();
+    db = moduleRef.get(DatabaseService);
+
+    samplePng = await sharp({
+      create: {
+        width: 400,
+        height: 250,
+        channels: 3,
+        background: { r: 240, g: 245, b: 255 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const pdf = await PDFDocument.create();
+    pdf.addPage([595, 842]);
+    pdf.addPage([595, 842]);
+    samplePdf = Buffer.from(await pdf.save());
+
+    const login1 = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'owner1@printhub.local', password: 'Shop@12345' })
+      .expect(201);
+    shop1Token = login1.body.accessToken;
+
+    const loginStaff = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'staff1@printhub.local', password: 'Staff@12345' })
+      .expect(201);
+    staff1Token = loginStaff.body.accessToken;
+
+    const login2 = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'owner2@printhub.local', password: 'Shop@12345' })
+      .expect(201);
+    shop2Token = login2.body.accessToken;
+
+    const loginAdmin = await request(app.getHttpServer())
+      .post('/auth/admin/login')
+      .send({ email: 'admin@printhub.local', password: 'Admin@12345' })
+      .expect(201);
+    adminToken = loginAdmin.body.accessToken;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  describe('1. Customer QR, Upload, Aadhaar A4 Preset & Price Calculation', () => {
+    it('loads shop QR page without customer login and rejects spoofed magic-byte uploads', async () => {
+      const shopRes = await request(app.getHttpServer())
+        .get('/shops/public/campus-copy-center')
+        .expect(200);
+
+      expect(shopRes.body.slug).toBe('campus-copy-center');
+      expect(shopRes.body.pricing.rate_a4_bw).toBe(2);
+      expect(shopRes.body.qrDataUrl).toContain('data:image/png;base64,');
+
+      // Fake PDF magic bytes should be rejected
+      await request(app.getHttpServer())
+        .post('/documents/inspect')
+        .attach('file', Buffer.from('NOT-A-REAL-PDF'), {
+          filename: 'fake.pdf',
+          contentType: 'application/pdf',
+        })
+        .expect(400);
+
+      const inspectRes = await request(app.getHttpServer())
+        .post('/documents/inspect')
+        .attach('file', samplePdf, {
+          filename: 'notes.pdf',
+          contentType: 'application/pdf',
+        })
+        .expect(201);
+
+      expect(inspectRes.body.pageCount).toBe(2);
+    });
+
+    it('generates proportional Aadhaar Front+Back A4 preview and submits encrypted Aadhaar order', async () => {
+      const prevRes = await request(app.getHttpServer())
+        .post('/documents/aadhaar-preview')
+        .attach('front', samplePng, {
+          filename: 'front.png',
+          contentType: 'image/png',
+        })
+        .attach('back', samplePng, {
+          filename: 'back.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'options',
+          JSON.stringify({ aadhaarMasked: true, colorMode: 'color' }),
+        )
+        .expect(201);
+
+      expect(prevRes.body.previewDataUrl).toContain('data:image/png;base64,');
+
+      const orderRes = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('aadhaarFront', samplePng, {
+          filename: 'front.png',
+          contentType: 'image/png',
+        })
+        .attach('aadhaarBack', samplePng, {
+          filename: 'back.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'Aadhaar Walk-in Test',
+            templateType: 'aadhaar',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'color',
+            duplex: 'single',
+            aadhaarOptions: { aadhaarMasked: true, colorMode: 'color' },
+            paymentMethod: 'upi',
+          }),
+        )
+        .expect(201);
+
+      expect(orderRes.body.trackingToken).toBeTruthy();
+      expect(orderRes.body.priceBreakdown.platformFee).toBe(0);
+      // 1 color page (₹10) + aadhaar template surcharge (₹20) = ₹30
+      expect(orderRes.body.totalAmount).toBe(30);
+      expect(orderRes.body.paymentStatus).toBe('unpaid');
+
+      // Customer tracks without login
+      const trackRes = await request(app.getHttpServer())
+        .get(`/orders/track/${orderRes.body.trackingToken}`)
+        .expect(200);
+      expect(trackRes.body.order.orderCode).toBe(orderRes.body.orderCode);
+      expect(trackRes.body.privacy.isSensitiveAadhaar).toBe(true);
+      expect(trackRes.body.privacy.allFilesDeleted).toBe(false);
+
+      // Customer reports UPI payment -> MUST stay 'reported' (never 'verified')
+      const reportRes = await request(app.getHttpServer())
+        .post(`/payments/track/${orderRes.body.trackingToken}/report-upi`)
+        .send({ customerReference: 'UTR123456789' })
+        .expect(201);
+      expect(reportRes.body.paymentStatus).toBe('reported');
+
+      // Shopkeeper CANNOT accept/print unverified prepaid UPI order
+      await request(app.getHttpServer())
+        .post(`/orders/${orderRes.body.orderId}/accept`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(400);
+
+      // Shopkeeper verifies UPI payment manually
+      const verifyRes = await request(app.getHttpServer())
+        .post(`/payments/${orderRes.body.orderId}/verify`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ decision: 'verified' })
+        .expect(201);
+      expect(verifyRes.body.paymentStatus).toBe('verified');
+
+      // Now shopkeeper can accept & queue the order
+      const acceptRes = await request(app.getHttpServer())
+        .post(`/orders/${orderRes.body.orderId}/accept`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(201);
+      expect(acceptRes.body.status).toBe('queued');
+
+      // Manual fallback download & mark printed -> immediately deletes Aadhaar files!
+      const detailRes = await request(app.getHttpServer())
+        .get(`/orders/${orderRes.body.orderId}`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      const itemId = detailRes.body.items[0].id;
+
+      const signedRes = await request(app.getHttpServer())
+        .post(`/documents/order-item/${itemId}/signed-url`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(201);
+
+      const dlPath = new URL(signedRes.body.url).pathname + new URL(signedRes.body.url).search;
+      const pdfDownload = await request(app.getHttpServer())
+        .get(dlPath)
+        .expect(200);
+      expect(pdfDownload.body.subarray(0, 4).toString()).toBe('%PDF');
+
+      // Mark printed -> files immediately shredded
+      const printedRes = await request(app.getHttpServer())
+        .post(`/orders/${orderRes.body.orderId}/mark-printed`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(201);
+      expect(printedRes.body.deletedFiles).toBeGreaterThanOrEqual(3);
+
+      // Signed download after deletion returns 404
+      await request(app.getHttpServer()).get(dlPath).expect(404);
+
+      const postPrintTrack = await request(app.getHttpServer())
+        .get(`/orders/track/${orderRes.body.trackingToken}`)
+        .expect(200);
+      expect(postPrintTrack.body.privacy.allFilesDeleted).toBe(true);
+    });
+  });
+
+  describe('2. Shopkeeper Registration (15-Day Trial), Pricing, Rejection/Refund & RBAC Isolation', () => {
+    it('registers a new shop with 15-day trial and isolates data between shops and roles', async () => {
+      const uniqueEmail = `newshop-${Date.now()}@printhub.local`;
+      const regRes = await request(app.getHttpServer())
+        .post('/auth/register-shop')
+        .send({
+          shopName: 'Fresh Pilot Prints',
+          address: '101 University Gate',
+          city: 'Pune',
+          contactPhone: '+91 90000 12345',
+          fullName: 'New Owner',
+          email: uniqueEmail,
+          password: 'Password@123',
+        })
+        .expect(201);
+
+      const newShopToken = regRes.body.accessToken;
+      const subRes = await request(app.getHttpServer())
+        .get('/subscriptions/me')
+        .set('Authorization', `Bearer ${newShopToken}`)
+        .expect(200);
+      expect(subRes.body.subscription.status).toBe('trial');
+      expect(Number(subRes.body.subscription.monthly_price_inr)).toBe(199);
+
+      // Staff cannot access subscription settings by default
+      await request(app.getHttpServer())
+        .get('/subscriptions/me')
+        .set('Authorization', `Bearer ${staff1Token}`)
+        .expect(403);
+
+      // Shopkeeper cannot access Admin endpoints
+      await request(app.getHttpServer())
+        .get('/admin/overview')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(403);
+
+      // Create an order on Shop 1 and confirm Shop 2 cannot view or modify it
+      const ord = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('document', samplePng, {
+          filename: 'doc.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            templateType: 'normal',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            rotations: { 1: 90 },
+            cropData: { x: 0.05, y: 0.05, width: 0.9, height: 0.9 },
+            paymentMethod: 'upi',
+          }),
+        )
+        .expect(201);
+
+      // Shop 2 isolation check
+      await request(app.getHttpServer())
+        .get(`/orders/${ord.body.orderId}`)
+        .set('Authorization', `Bearer ${shop2Token}`)
+        .expect(404);
+
+      // Report UPI then reject -> must produce refund_pending + instructions
+      await request(app.getHttpServer())
+        .post(`/payments/track/${ord.body.trackingToken}/report-upi`)
+        .send({ customerReference: 'UTR999' })
+        .expect(201);
+
+      const rejRes = await request(app.getHttpServer())
+        .post(`/orders/${ord.body.orderId}/reject`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ reason: 'Shop closing early' })
+        .expect(201);
+
+      expect(rejRes.body.status).toBe('refund_pending');
+      expect(rejRes.body.refundInstructions).toContain('Manual refund required');
+    });
+  });
+
+  describe('3. Windows Local Agent Pairing, Printer Selection, Pause/Resume & Idempotency', () => {
+    it('pairs Local Agent, syncs printers, respects Pause/Emergency Stop, handles failure & prevents duplicates', async () => {
+      // Enable auto-accept on Shop 1 briefly for cash-at-pickup test
+      await request(app.getHttpServer())
+        .patch('/shops/me/profile')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ acceptanceMode: 'auto', cashPolicy: 'at_pickup' })
+        .expect(200);
+
+      // Pair a Windows Local Agent device
+      const codeRes = await request(app.getHttpServer())
+        .post('/agent/pairing-code')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ deviceName: 'Counter Windows 11 PC' })
+        .expect(201);
+
+      const pairRes = await request(app.getHttpServer())
+        .post('/agent/pair')
+        .send({
+          pairingCode: codeRes.body.pairingCode,
+          deviceName: 'Counter Windows 11 PC',
+          osInfo: 'Windows 11 Pro',
+          agentVersion: '1.0.0',
+        })
+        .expect(201);
+
+      const { deviceId, deviceSecret } = pairRes.body;
+
+      // Sync a real USB B&W printer
+      await request(app.getHttpServer())
+        .post('/agent/printers/sync')
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .send({
+          printers: [
+            {
+              externalPrinterId: 'HP-LaserJet-USB-01',
+              name: 'HP LaserJet Pro M126',
+              connectionType: 'usb',
+              driverName: 'HP Universal Printing PCL 6',
+              portName: 'USB001',
+              status: 'online',
+              supportsColor: false,
+              supportsBw: true,
+              supportsDuplex: true,
+              paperSizes: ['A4', 'Legal'],
+            },
+          ],
+        })
+        .expect(201);
+
+      // Submit cash-at-pickup B&W order -> auto-accepted & queued
+      const ord = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('document', samplePdf, {
+          filename: 'assignment.pdf',
+          contentType: 'application/pdf',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            templateType: 'normal',
+            copies: 2,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'double',
+            paymentMethod: 'cash',
+          }),
+        )
+        .expect(201);
+
+      expect(ord.body.status).toBe('queued');
+
+      // Pause Print Hub Printing -> Agent must NOT receive job while paused
+      await request(app.getHttpServer())
+        .post('/printers/controls')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ state: 'paused' })
+        .expect(201);
+
+      const pausedClaim = await request(app.getHttpServer())
+        .post('/agent/jobs/claim')
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .expect(201);
+      expect(pausedClaim.body.job).toBeNull();
+      expect(pausedClaim.body.printingControlState).toBe('paused');
+
+      // Resume Print Hub Printing -> Agent claims job once
+      await request(app.getHttpServer())
+        .post('/printers/controls')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ state: 'running' })
+        .expect(201);
+
+      const claimRes = await request(app.getHttpServer())
+        .post('/agent/jobs/claim')
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .expect(201);
+
+      // Might claim an earlier queued job or this job; verify job structure
+      expect(claimRes.body.job).toBeTruthy();
+      const jobId = claimRes.body.job.jobId;
+
+      // Simulate print failure then safe retry
+      await request(app.getHttpServer())
+        .post(`/agent/jobs/${jobId}/status`)
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .send({ status: 'failed', errorMessage: 'Out of paper tray 1' })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .post(`/printers/queue/${jobId}/retry`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(201);
+
+      const reclaimRes = await request(app.getHttpServer())
+        .post('/agent/jobs/claim')
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .expect(201);
+      expect(reclaimRes.body.job.jobId).toBe(jobId);
+
+      // Complete job -> subsequent completion reports are idempotent duplicates
+      await request(app.getHttpServer())
+        .post(`/agent/jobs/${jobId}/status`)
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .send({ status: 'completed', spoolerJobId: 'WIN-9988' })
+        .expect(201);
+
+      const dupReport = await request(app.getHttpServer())
+        .post(`/agent/jobs/${jobId}/status`)
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .send({ status: 'completed', spoolerJobId: 'WIN-9988' })
+        .expect(201);
+      expect(dupReport.body.idempotentDuplicate).toBe(true);
+
+      // Restore Shop 1 back to manual mode
+      await request(app.getHttpServer())
+        .patch('/shops/me/profile')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ acceptanceMode: 'manual' })
+        .expect(200);
+
+      // Admin overview works
+      const adminOv = await request(app.getHttpServer())
+        .get('/admin/overview')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(adminOv.body.shops.total_shops).toBeGreaterThanOrEqual(4);
+    });
+  });
+});

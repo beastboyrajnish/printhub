@@ -1,0 +1,580 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import {
+  Store,
+  CreditCard,
+  AlertTriangle,
+  BarChart3,
+  ShieldCheck,
+  LogOut,
+  FileWarning,
+  Ban,
+  CheckCircle2,
+} from 'lucide-react';
+import { apiFetch, clearStoredAuth, getStoredAuth } from '@/lib/api';
+import { BrandLogo } from '@/components/BrandLogo';
+import { StatusBadge } from '@/components/StatusBadge';
+
+type AdminTab =
+  | 'overview'
+  | 'shops'
+  | 'subscriptions'
+  | 'orders'
+  | 'payments'
+  | 'complaints';
+
+export default function AdminDashboardPage() {
+  const router = useRouter();
+  const [token, setToken] = useState<string | null>(null);
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [loading, setLoading] = useState(true);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [overview, setOverview] = useState<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [shops, setShops] = useState<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [subscriptions, setSubscriptions] = useState<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [ordersData, setOrdersData] = useState<{ orders: any[]; failedJobs: any[] }>({
+    orders: [],
+    failedJobs: [],
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [paymentsData, setPaymentsData] = useState<{ customerPayments: any[]; subscriptionPayments: any[] }>({
+    customerPayments: [],
+    subscriptionPayments: [],
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [complaints, setComplaints] = useState<any[]>([]);
+
+  async function loadAll(authToken: string) {
+    setLoading(true);
+    try {
+      const [ov, sh, sub, ord, pay, comp] = await Promise.all([
+        apiFetch('/admin/overview', { token: authToken }),
+        apiFetch<unknown[]>('/admin/shops', { token: authToken }),
+        apiFetch<unknown[]>('/admin/subscriptions', { token: authToken }),
+        apiFetch<{ orders: unknown[]; failedJobs: unknown[] }>('/admin/orders', {
+          token: authToken,
+        }),
+        apiFetch<{ customerPayments: unknown[]; subscriptionPayments: unknown[] }>(
+          '/admin/payments',
+          { token: authToken },
+        ),
+        apiFetch<unknown[]>('/admin/complaints', { token: authToken }),
+      ]);
+      setOverview(ov);
+      setShops(sh);
+      setSubscriptions(sub);
+      setOrdersData(ord);
+      setPaymentsData(pay);
+      setComplaints(comp);
+    } catch {
+      clearStoredAuth();
+      router.push('/admin/login');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const auth = getStoredAuth();
+    if (!auth || auth.user.role !== 'admin') {
+      router.push('/admin/login');
+      return;
+    }
+    setToken(auth.accessToken);
+    loadAll(auth.accessToken);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function verifyShop(shopId: string, isVerified: boolean) {
+    if (!token) return;
+    await apiFetch(`/admin/shops/${shopId}/verify`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ isVerified }),
+    });
+    loadAll(token);
+  }
+
+  async function toggleShopStatus(
+    shopId: string,
+    status: 'active' | 'suspended',
+  ) {
+    if (!token) return;
+    const reason =
+      status === 'suspended'
+        ? prompt('Enter suspension reason (recorded in audit logs):') ||
+          'Admin suspension'
+        : undefined;
+    await apiFetch(`/admin/shops/${shopId}/status`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ status, reason }),
+    });
+    loadAll(token);
+  }
+
+  async function extendTrial(shopId: string) {
+    if (!token) return;
+    const daysStr = prompt('Extend trial by how many days? (1-90)', '7');
+    if (!daysStr) return;
+    await apiFetch(`/admin/subscriptions/${shopId}/extend-trial`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ extraDays: Number(daysStr) }),
+    });
+    loadAll(token);
+  }
+
+  async function updateComplaint(
+    id: string,
+    status: 'investigating' | 'resolved' | 'dismissed',
+  ) {
+    if (!token) return;
+    const adminNotes = prompt('Admin resolution notes (optional):') || undefined;
+    await apiFetch(`/admin/complaints/${id}`, {
+      method: 'PATCH',
+      token,
+      body: JSON.stringify({ status, adminNotes }),
+    });
+    loadAll(token);
+  }
+
+  if (loading && !overview) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+        Loading Print Hub Admin Panel...
+      </div>
+    );
+  }
+
+  const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
+    { id: 'overview', label: 'Analytics Overview', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'shops', label: 'Shop Management', icon: <Store className="h-4 w-4" /> },
+    { id: 'subscriptions', label: 'Subscriptions & Trials', icon: <ShieldCheck className="h-4 w-4" /> },
+    { id: 'orders', label: 'Orders & Print Failures', icon: <FileWarning className="h-4 w-4" /> },
+    { id: 'payments', label: 'Payment Records', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'complaints', label: 'Complaints & Disputes', icon: <AlertTriangle className="h-4 w-4" /> },
+  ];
+
+  return (
+    <div className="flex min-h-screen bg-slate-50">
+      <aside className="w-64 shrink-0 border-r border-slate-200 bg-white p-4">
+        <BrandLogo size="sm" subtitle="Platform Admin" />
+        <nav className="mt-6 space-y-1">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                tab === item.id
+                  ? 'bg-blue-50 text-blue-700 font-semibold'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="mt-8 border-t border-slate-200 pt-4 space-y-2">
+          <Link
+            href="/"
+            className="block rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100"
+          >
+            Public Site
+          </Link>
+          <button
+            onClick={() => {
+              clearStoredAuth();
+              router.push('/admin/login');
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Sign Out
+          </button>
+        </div>
+      </aside>
+
+      <main className="flex-1 p-6">
+        {tab === 'overview' && overview && (
+          <div className="space-y-6">
+            <h1 className="text-2xl font-bold text-slate-900">
+              Platform Analytics
+            </h1>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-semibold text-slate-500">Total Shops</p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">
+                  {overview.shops.total_shops}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {overview.shops.active_shops} active • {overview.shops.suspended_shops} suspended
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-semibold text-slate-500">
+                  Subscription Revenue
+                </p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">
+                  ₹{overview.subscriptions.totalSubscriptionRevenueInr.toFixed(2)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {overview.subscriptions.paid_active_count} paid • {overview.subscriptions.trial_count} trial
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-semibold text-slate-500">
+                  Platform Print Orders
+                </p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">
+                  {overview.orders.total_orders}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {overview.orders.today_orders} today • {overview.orders.failed_orders} print failed
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="text-xs font-semibold text-slate-500">
+                  Open Complaints
+                </p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">
+                  {overview.openComplaints}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {overview.orders.refund_pending_orders} refund-pending orders
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'shops' && (
+          <div className="space-y-4">
+            <h1 className="text-xl font-bold text-slate-900">Shop Management</h1>
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Shop</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Subscription</th>
+                    <th className="px-4 py-3">Orders / Printers</th>
+                    <th className="px-4 py-3">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {shops.map((s) => (
+                    <tr key={s.id}>
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-slate-900">{s.name}</p>
+                        <p className="text-xs text-slate-500">
+                          /shop/{s.slug} • {s.contact_phone}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 space-x-1">
+                        <StatusBadge value={s.status} />
+                        {s.is_verified && <StatusBadge value="verified" />}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge value={s.subscription_status || 'trial'} />
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {s.total_orders} orders • {s.printer_count} printers
+                      </td>
+                      <td className="px-4 py-3 flex flex-wrap gap-2">
+                        <button
+                          onClick={() => verifyShop(s.id, !s.is_verified)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-50"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                          {s.is_verified ? 'Unverify' : 'Verify'}
+                        </button>
+                        {s.status === 'active' ? (
+                          <button
+                            onClick={() => toggleShopStatus(s.id, 'suspended')}
+                            className="inline-flex items-center gap-1 rounded border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                          >
+                            <Ban className="h-3.5 w-3.5" /> Suspend
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => toggleShopStatus(s.id, 'active')}
+                            className="inline-flex items-center gap-1 rounded border border-emerald-200 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                          >
+                            Activate
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'subscriptions' && (
+          <div className="space-y-4">
+            <h1 className="text-xl font-bold text-slate-900">
+              Subscriptions &amp; Trial Management
+            </h1>
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Shop</th>
+                    <th className="px-4 py-3">Plan</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Trial Ends</th>
+                    <th className="px-4 py-3">Period End</th>
+                    <th className="px-4 py-3">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {subscriptions.map((sub) => (
+                    <tr key={sub.id}>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        {sub.shop_name}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        ₹{sub.monthly_price_inr}/mo
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge value={sub.status} />
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {new Date(sub.trial_ends_at).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {sub.current_period_end
+                          ? new Date(sub.current_period_end).toLocaleDateString()
+                          : '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <button
+                          onClick={() => extendTrial(sub.shop_id)}
+                          className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                        >
+                          Extend Trial
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'orders' && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Failed Print Jobs ({ordersData.failedJobs.length})
+              </h2>
+              <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Order</th>
+                      <th className="px-4 py-2.5">Shop</th>
+                      <th className="px-4 py-2.5">Printer</th>
+                      <th className="px-4 py-2.5">Error</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {ordersData.failedJobs.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
+                          No failed print jobs recorded.
+                        </td>
+                      </tr>
+                    ) : (
+                      ordersData.failedJobs.map((j) => (
+                        <tr key={j.id}>
+                          <td className="px-4 py-2.5 font-semibold">{j.order_code}</td>
+                          <td className="px-4 py-2.5">{j.shop_name}</td>
+                          <td className="px-4 py-2.5">{j.printer_name || 'Unassigned'}</td>
+                          <td className="px-4 py-2.5 text-rose-700">{j.error_message}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Recent Platform Orders
+              </h2>
+              <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Order Code</th>
+                      <th className="px-4 py-2.5">Shop</th>
+                      <th className="px-4 py-2.5">Amount</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Payment</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {ordersData.orders.map((o) => (
+                      <tr key={o.id}>
+                        <td className="px-4 py-2.5 font-semibold">{o.order_code}</td>
+                        <td className="px-4 py-2.5">{o.shop_name}</td>
+                        <td className="px-4 py-2.5">₹{Number(o.total_amount).toFixed(2)}</td>
+                        <td className="px-4 py-2.5">
+                          <StatusBadge value={o.status} />
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {o.payment_method.toUpperCase()} •{' '}
+                          <StatusBadge value={o.payment_status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'payments' && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Shop Subscription Payments (₹199/mo)
+              </h2>
+              <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Shop</th>
+                      <th className="px-4 py-2.5">Amount</th>
+                      <th className="px-4 py-2.5">Reference</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Paid At</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paymentsData.subscriptionPayments.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                          No subscription payments yet (shops are on 15-day free trial).
+                        </td>
+                      </tr>
+                    ) : (
+                      paymentsData.subscriptionPayments.map((sp) => (
+                        <tr key={sp.id}>
+                          <td className="px-4 py-2.5 font-semibold">{sp.shop_name}</td>
+                          <td className="px-4 py-2.5">₹{sp.amount_inr}</td>
+                          <td className="px-4 py-2.5">{sp.payment_reference}</td>
+                          <td className="px-4 py-2.5"><StatusBadge value={sp.status} /></td>
+                          <td className="px-4 py-2.5">{new Date(sp.paid_at).toLocaleString()}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Customer Printing Payments
+              </h2>
+              <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Order</th>
+                      <th className="px-4 py-2.5">Shop</th>
+                      <th className="px-4 py-2.5">Amount</th>
+                      <th className="px-4 py-2.5">Method</th>
+                      <th className="px-4 py-2.5">Verification</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paymentsData.customerPayments.map((cp) => (
+                      <tr key={cp.id}>
+                        <td className="px-4 py-2.5 font-semibold">{cp.order_code}</td>
+                        <td className="px-4 py-2.5">{cp.shop_name}</td>
+                        <td className="px-4 py-2.5">₹{cp.amount}</td>
+                        <td className="px-4 py-2.5 uppercase">{cp.payment_method}</td>
+                        <td className="px-4 py-2.5"><StatusBadge value={cp.verification_status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'complaints' && (
+          <div className="space-y-4">
+            <h1 className="text-xl font-bold text-slate-900">
+              Customer Complaints &amp; Payment Disputes
+            </h1>
+            <div className="space-y-3">
+              {complaints.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                  No complaints or disputes reported.
+                </div>
+              ) : (
+                complaints.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-slate-900">
+                          {c.order_code || 'General'} — {c.shop_name}
+                        </span>
+                        <span className="ml-2 text-xs text-slate-500">
+                          ({c.category})
+                        </span>
+                      </div>
+                      <StatusBadge value={c.status} />
+                    </div>
+                    <p className="mt-2 text-sm text-slate-700">{c.description}</p>
+                    {c.admin_notes && (
+                      <p className="mt-1 text-xs text-blue-700">
+                        Admin Note: {c.admin_notes}
+                      </p>
+                    )}
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        onClick={() => updateComplaint(c.id, 'investigating')}
+                        className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-50"
+                      >
+                        Mark Investigating
+                      </button>
+                      <button
+                        onClick={() => updateComplaint(c.id, 'resolved')}
+                        className="rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        Resolve
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

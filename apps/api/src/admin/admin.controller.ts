@@ -1,0 +1,101 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { AdminService } from './admin.service';
+import { AuthGuard } from '../common/guards/auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { JwtUserPayload } from '../security/crypto.service';
+
+@Controller('admin')
+@UseGuards(AuthGuard, RolesGuard)
+@Roles('admin')
+export class AdminController {
+  constructor(private readonly admin: AdminService) {}
+
+  @Get('overview')
+  getOverview() {
+    return this.admin.getOverview();
+  }
+
+  @Get('shops')
+  listShops() {
+    return this.admin.listShops();
+  }
+
+  @Post('shops/:id/verify')
+  verifyShop(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') shopId: string,
+    @Body() body: { isVerified: boolean },
+  ) {
+    return this.admin.setShopVerification(
+      shopId,
+      Boolean(body.isVerified),
+      user.sub,
+    );
+  }
+
+  @Post('shops/:id/status')
+  setShopStatus(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') shopId: string,
+    @Body() body: { status: 'active' | 'suspended'; reason?: string },
+  ) {
+    return this.admin.setShopStatus(
+      shopId,
+      body.status,
+      user.sub,
+      body.reason,
+    );
+  }
+
+  @Get('subscriptions')
+  listSubscriptions() {
+    return this.admin.listSubscriptions();
+  }
+
+  @Post('subscriptions/:shopId/extend-trial')
+  extendTrial(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('shopId') shopId: string,
+    @Body() body: { extraDays: number },
+  ) {
+    return this.admin.extendTrial(shopId, Number(body.extraDays), user.sub);
+  }
+
+  @Get('orders')
+  listOrders() {
+    return this.admin.listOrdersAndFailures();
+  }
+
+  @Get('payments')
+  listPayments() {
+    return this.admin.listAllPayments();
+  }
+
+  @Get('complaints')
+  listComplaints() {
+    return this.admin.listComplaints();
+  }
+
+  @Patch('complaints/:id')
+  resolveComplaint(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      status: 'investigating' | 'resolved' | 'dismissed';
+      adminNotes?: string;
+    },
+  ) {
+    return this.admin.resolveComplaint(id, user.sub, body);
+  }
+}

@@ -1,0 +1,10 @@
+node_modules
+.next
+dist
+storage
+apps/api/storage
+agents/PrintHub.LocalAgent/**/bin
+agents/PrintHub.LocalAgent/**/obj
+.git
+.DS_Store
+*.log

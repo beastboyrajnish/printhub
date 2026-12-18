@@ -1,0 +1,15 @@
+node_modules/
+.next/
+dist/
+build/
+out/
+coverage/
+*.log
+.env
+.env.local
+.env.*.local
+storage/
+apps/api/storage/
+agents/PrintHub.LocalAgent/**/bin/
+agents/PrintHub.LocalAgent/**/obj/
+.DS_Store

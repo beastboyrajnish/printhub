@@ -1,0 +1,33 @@
+# Render Blueprint for Print Hub Backend API
+# Connect this GitHub repository on Render -> Blueprints, and pair with Neon/Supabase PostgreSQL + Vercel Web.
+services:
+  - type: web
+    name: printhub-api
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: API_PUBLIC_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FILE_SIGNING_SECRET
+        generateValue: true
+      - key: FILE_ENCRYPTION_KEY
+        sync: false
+      - key: PRIVATE_STORAGE_DIR
+        value: /tmp/printhub-storage
+      - key: MALWARE_SCANNER_DRIVER
+        value: noop

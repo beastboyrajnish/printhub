@@ -1,0 +1,1174 @@
+'use client';
+
+import React, { use, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import {
+  calculateOrderPricing,
+  ColorMode,
+  DuplexMode,
+  PaperSize,
+  parseSelectedPageCount,
+  QUICK_PRINT_TEMPLATES,
+  ShopPricingConfig,
+  TemplateType,
+} from '@printhub/shared';
+import {
+  ShieldCheck,
+  Upload,
+  RotateCw,
+  Crop,
+  CreditCard,
+  Banknote,
+  QrCode,
+  Phone,
+  MapPin,
+  CheckCircle2,
+  AlertTriangle,
+  Lock,
+  Printer,
+  Sparkles,
+} from 'lucide-react';
+import { apiFetch, API_URL } from '@/lib/api';
+import { BrandLogo } from '@/components/BrandLogo';
+import { PdfPreviewCanvas } from '@/components/PdfPreviewCanvas';
+
+interface PublicShopDetail {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  address: string;
+  city: string;
+  contactPhone: string;
+  brandColor: string;
+  logoUrl: string | null;
+  upiId: string | null;
+  hasUpiQr: boolean;
+  upiQrUrl: string | null;
+  isVerified: boolean;
+  cashPolicy: 'before_printing' | 'at_pickup';
+  agentOnline: boolean;
+  pricing: ShopPricingConfig;
+  printers: Array<{
+    id: string;
+    name: string;
+    status: string;
+    is_simulated: boolean;
+    supports_color: boolean;
+    supports_duplex: boolean;
+    paper_sizes: string[];
+  }>;
+}
+
+export default function ShopQrPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = use(params);
+  const router = useRouter();
+
+  const [shop, setShop] = useState<PublicShopDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Quick Print Template selection
+  const [templateType, setTemplateType] = useState<TemplateType>('normal');
+
+  // Normal Document upload & editor state
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [docPageCount, setDocPageCount] = useState(1);
+  const [docImagePreviewUrl, setDocImagePreviewUrl] = useState<string | null>(null);
+  const [inspecting, setInspecting] = useState(false);
+  const [selectedPages, setSelectedPages] = useState('all');
+  const [rotations, setRotations] = useState<Record<number, number>>({});
+  const [pageOrder, setPageOrder] = useState<number[]>([]);
+  const [imgCrop, setImgCrop] = useState({ x: 0, y: 0, width: 1, height: 1 });
+  const [showCropControls, setShowCropControls] = useState(false);
+
+  // Aadhaar Mandatory Preset state
+  const [aadhaarFront, setAadhaarFront] = useState<File | null>(null);
+  const [aadhaarBack, setAadhaarBack] = useState<File | null>(null);
+  const [aadhaarFrontRotate, setAadhaarFrontRotate] = useState(0);
+  const [aadhaarBackRotate, setAadhaarBackRotate] = useState(0);
+  const [aadhaarFrontOffsetY, setAadhaarFrontOffsetY] = useState(0);
+  const [aadhaarBackOffsetY, setAadhaarBackOffsetY] = useState(0);
+  const [aadhaarFrontCrop, setAadhaarFrontCrop] = useState({
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+  });
+  const [aadhaarBackCrop, setAadhaarBackCrop] = useState({
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+  });
+  const [aadhaarMasked, setAadhaarMasked] = useState(false);
+  const [aadhaarPreviewUrl, setAadhaarPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  // Shared print preferences
+  const [copies, setCopies] = useState(1);
+  const [paperSize, setPaperSize] = useState<PaperSize>('A4');
+  const [colorMode, setColorMode] = useState<ColorMode>('bw');
+  const [duplex, setDuplex] = useState<DuplexMode>('single');
+  const [customerLabel, setCustomerLabel] = useState('');
+  const [customerNote, setCustomerNote] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash'>('upi');
+
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const data = await apiFetch<PublicShopDetail>(`/shops/public/${slug}`);
+        if (active) {
+          setShop(data);
+          if (!data.hasUpiQr && !data.upiId) {
+            setPaymentMethod('cash');
+          }
+        }
+      } catch (err) {
+        if (active) {
+          setLoadError(
+            err instanceof Error ? err.message : 'Unable to load shop.',
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => {
+      active = false;
+    };
+  }, [slug]);
+
+  useEffect(() => {
+    if (!docFile || docFile.type === 'application/pdf') {
+      setDocImagePreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(docFile);
+    setDocImagePreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [docFile]);
+
+  async function handleNormalFileChange(file: File | null) {
+    setSubmitError(null);
+    setDocFile(file);
+    setRotations({});
+    setPageOrder([]);
+    setSelectedPages('all');
+    setImgCrop({ x: 0, y: 0, width: 1, height: 1 });
+    if (!file) return;
+
+    setInspecting(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const info = await apiFetch<{ pageCount: number }>('/documents/inspect', {
+        method: 'POST',
+        body: fd,
+      });
+      setDocPageCount(info.pageCount);
+      setPageOrder(
+        Array.from({ length: info.pageCount }, (_, i) => i + 1),
+      );
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'File validation failed.',
+      );
+      setDocFile(null);
+    } finally {
+      setInspecting(false);
+    }
+  }
+
+  async function generateAadhaarPreview() {
+    if (!aadhaarFront || !aadhaarBack) return;
+    setPreviewLoading(true);
+    setSubmitError(null);
+    try {
+      const fd = new FormData();
+      fd.append('front', aadhaarFront);
+      fd.append('back', aadhaarBack);
+      fd.append(
+        'options',
+        JSON.stringify({
+          colorMode,
+          aadhaarMasked,
+          front: {
+            rotate: aadhaarFrontRotate,
+            offsetY: aadhaarFrontOffsetY,
+            crop: aadhaarFrontCrop,
+          },
+          back: {
+            rotate: aadhaarBackRotate,
+            offsetY: aadhaarBackOffsetY,
+            crop: aadhaarBackCrop,
+          },
+        }),
+      );
+      const res = await apiFetch<{ previewDataUrl: string }>(
+        '/documents/aadhaar-preview',
+        {
+          method: 'POST',
+          body: fd,
+        },
+      );
+      setAadhaarPreviewUrl(res.previewDataUrl);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Failed to build Aadhaar preview.',
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (templateType === 'aadhaar' && aadhaarFront && aadhaarBack) {
+      generateAadhaarPreview();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    templateType,
+    aadhaarFront,
+    aadhaarBack,
+    aadhaarFrontRotate,
+    aadhaarBackRotate,
+    aadhaarFrontOffsetY,
+    aadhaarBackOffsetY,
+    aadhaarFrontCrop,
+    aadhaarBackCrop,
+    aadhaarMasked,
+    colorMode,
+  ]);
+
+  const priceSummary = useMemo(() => {
+    if (!shop) return null;
+    const effectivePages =
+      templateType === 'aadhaar'
+        ? 1
+        : parseSelectedPageCount(selectedPages, docPageCount);
+    return calculateOrderPricing(shop.pricing, [
+      {
+        templateType,
+        pageCount: templateType === 'aadhaar' ? 1 : docPageCount,
+        selectedPageCount: effectivePages,
+        copies,
+        paperSize: templateType === 'aadhaar' ? 'A4' : paperSize,
+        colorMode,
+        duplex: templateType === 'aadhaar' ? 'single' : duplex,
+      },
+    ]);
+  }, [
+    shop,
+    templateType,
+    selectedPages,
+    docPageCount,
+    copies,
+    paperSize,
+    colorMode,
+    duplex,
+  ]);
+
+  async function handleSubmitOrder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!shop) return;
+    setSubmitError(null);
+
+    if (templateType === 'normal' && !docFile) {
+      setSubmitError('Please upload a PDF, JPG, or PNG document.');
+      return;
+    }
+    if (templateType === 'aadhaar' && (!aadhaarFront || !aadhaarBack)) {
+      setSubmitError(
+        'Please upload both Front and Back images of your Aadhaar card.',
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const fd = new FormData();
+      if (templateType === 'aadhaar') {
+        fd.append('aadhaarFront', aadhaarFront!);
+        fd.append('aadhaarBack', aadhaarBack!);
+      } else {
+        fd.append('document', docFile!);
+      }
+
+      fd.append(
+        'payload',
+        JSON.stringify({
+          customerLabel: customerLabel.trim() || 'Walk-in Customer',
+          customerNote: customerNote.trim(),
+          templateType,
+          copies,
+          paperSize: templateType === 'aadhaar' ? 'A4' : paperSize,
+          colorMode,
+          duplex: templateType === 'aadhaar' ? 'single' : duplex,
+          selectedPages,
+          rotations,
+          cropData: imgCrop,
+          pageOrder,
+          aadhaarOptions:
+            templateType === 'aadhaar'
+              ? {
+                  aadhaarMasked,
+                  colorMode,
+                  front: {
+                    rotate: aadhaarFrontRotate,
+                    offsetY: aadhaarFrontOffsetY,
+                    crop: aadhaarFrontCrop,
+                  },
+                  back: {
+                    rotate: aadhaarBackRotate,
+                    offsetY: aadhaarBackOffsetY,
+                    crop: aadhaarBackCrop,
+                  },
+                }
+              : undefined,
+          paymentMethod,
+        }),
+      );
+
+      const created = await apiFetch<{ trackingToken: string }>(
+        `/orders/shop/${slug}`,
+        {
+          method: 'POST',
+          body: fd,
+        },
+      );
+
+      router.push(`/track/${created.trackingToken}`);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Order submission failed.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-sm text-slate-600">
+        Loading shop QR page...
+      </div>
+    );
+  }
+
+  if (loadError || !shop) {
+    return (
+      <div className="mx-auto max-w-lg px-4 py-16 text-center">
+        <BrandLogo />
+        <div className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-6 text-rose-800">
+          <p className="font-semibold">Shop Unavailable</p>
+          <p className="mt-1 text-sm">{loadError || 'Shop not found.'}</p>
+        </div>
+        <Link
+          href="/"
+          className="mt-5 inline-block text-sm font-semibold text-blue-600 hover:underline"
+        >
+          Back to Print Hub
+        </Link>
+      </div>
+    );
+  }
+
+  const brandColor = shop.brandColor || '#2563EB';
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-16">
+      {/* Top Dual Identity Header */}
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
+          <Link href="/">
+            <BrandLogo size="sm" subtitle="Walk-in QR Print" />
+          </Link>
+          <div className="flex items-center gap-2 text-xs font-medium text-emerald-700">
+            <ShieldCheck className="h-4 w-4" />
+            ₹0 Platform Fee • No Login Needed
+          </div>
+        </div>
+      </header>
+
+      {/* Shop Identity Card */}
+      <section className="border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-5xl px-4 py-5">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3.5">
+              {shop.logoUrl ? (
+                <img
+                  src={shop.logoUrl}
+                  alt={shop.name}
+                  className="h-14 w-14 rounded-xl border border-slate-200 object-cover"
+                />
+              ) : (
+                <div
+                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl text-xl font-bold text-white"
+                  style={{ backgroundColor: brandColor }}
+                >
+                  {shop.name.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+                    {shop.name}
+                  </h1>
+                  {shop.isVerified && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Verified Shop
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                    {shop.address}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Phone className="h-3.5 w-3.5 text-slate-400" />
+                    {shop.contactPhone}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="text-slate-500">A4 B&W</span>
+                <p className="font-bold text-slate-900">
+                  ₹{shop.pricing.rate_a4_bw}/pg
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="text-slate-500">A4 Colour</span>
+                <p className="font-bold text-slate-900">
+                  ₹{shop.pricing.rate_a4_color}/pg
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="text-slate-500">Aadhaar A4</span>
+                <p className="font-bold text-slate-900">
+                  ₹{shop.pricing.template_rates.aadhaar}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <main className="mx-auto mt-6 max-w-5xl px-4">
+        <form onSubmit={handleSubmitOrder} className="grid gap-6 lg:grid-cols-3">
+          {/* Left 2 cols: Quick Print, Upload & Editor */}
+          <div className="space-y-6 lg:col-span-2">
+            {/* Quick Print Section */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <Sparkles className="h-4 w-4 text-blue-600" />
+                  Quick Print Templates
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Choose what you want to print
+                </span>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {QUICK_PRINT_TEMPLATES.map((tpl) => {
+                  const isActive = tpl.status === 'active';
+                  const isSelected = templateType === tpl.type;
+                  return (
+                    <button
+                      key={tpl.type}
+                      type="button"
+                      disabled={!isActive}
+                      onClick={() => {
+                        setTemplateType(tpl.type);
+                        setPaperSize(tpl.defaultPaperSize);
+                        setColorMode(tpl.defaultColorMode);
+                        if (tpl.type === 'aadhaar') setDuplex('single');
+                      }}
+                      className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                          : isActive
+                            ? 'border-slate-200 bg-white hover:border-blue-300'
+                            : 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          {tpl.title}
+                        </span>
+                        {!isActive ? (
+                          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            Future Ready
+                          </span>
+                        ) : (
+                          tpl.type === 'aadhaar' && (
+                            <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              ₹{shop.pricing.template_rates.aadhaar}
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {tpl.subtitle}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Template Specific Upload & Editor */}
+            {templateType === 'normal' ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 className="text-base font-bold text-slate-900">
+                  1. Upload & Edit Document
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Supported: PDF, JPG/JPEG, PNG (up to 25 MB).
+                </p>
+
+                <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center transition hover:border-blue-500 hover:bg-blue-50/40">
+                  <Upload className="h-7 w-7 text-blue-600" />
+                  <span className="mt-2 text-sm font-semibold text-slate-800">
+                    {docFile ? docFile.name : 'Tap to choose PDF, JPG, or PNG'}
+                  </span>
+                  <span className="mt-1 text-xs text-slate-500">
+                    {inspecting
+                      ? 'Inspecting file readability & pages...'
+                      : docFile
+                        ? `${docPageCount} page(s) • ${(docFile.size / 1024).toFixed(1)} KB`
+                        : 'Files are encrypted and auto-deleted after printing'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                    className="hidden"
+                    onChange={(e) =>
+                      handleNormalFileChange(e.target.files?.[0] || null)
+                    }
+                  />
+                </label>
+
+                {docFile && docFile.type === 'application/pdf' && (
+                  <div className="mt-5 space-y-4">
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <div className="flex-1">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Page Selection (e.g. &quot;all&quot; or &quot;1-3,5&quot;)
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedPages}
+                          onChange={(e) => setSelectedPages(e.target.value)}
+                          placeholder="all"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRotations({})}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset Rotations
+                      </button>
+                    </div>
+
+                    <PdfPreviewCanvas
+                      file={docFile}
+                      rotations={rotations}
+                      pageOrder={pageOrder}
+                      selectedPages={selectedPages}
+                      colorMode={colorMode}
+                      onRotatePage={(pn) =>
+                        setRotations((prev) => ({
+                          ...prev,
+                          [pn]: ((prev[pn] || 0) + 90) % 360,
+                        }))
+                      }
+                      onMovePage={(idx, dir) => {
+                        const next = [...pageOrder];
+                        const swap = idx + dir;
+                        if (swap < 0 || swap >= next.length) return;
+                        [next[idx], next[swap]] = [next[swap], next[idx]];
+                        setPageOrder(next);
+                      }}
+                    />
+                  </div>
+                )}
+
+                {docImagePreviewUrl && (
+                  <div className="mt-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Image Preview
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRotations((prev) => ({
+                              ...prev,
+                              1: ((prev[1] || 0) + 90) % 360,
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <RotateCw className="h-3.5 w-3.5" /> Rotate 90°
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowCropControls((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Crop className="h-3.5 w-3.5" /> Crop
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-4">
+                      <img
+                        src={docImagePreviewUrl}
+                        alt="Uploaded document preview"
+                        className="max-h-64 object-contain"
+                        style={{
+                          transform: `rotate(${rotations[1] || 0}deg)`,
+                          filter: colorMode === 'bw' ? 'grayscale(100%)' : 'none',
+                        }}
+                      />
+                    </div>
+                    {showCropControls && (
+                      <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-4">
+                        <label>
+                          Left Trim ({Math.round(imgCrop.x * 100)}%)
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.4}
+                            step={0.02}
+                            value={imgCrop.x}
+                            onChange={(e) => {
+                              const x = Number(e.target.value);
+                              setImgCrop((c) => ({
+                                ...c,
+                                x,
+                                width: Math.min(c.width, 1 - x),
+                              }));
+                            }}
+                            className="w-full"
+                          />
+                        </label>
+                        <label>
+                          Top Trim ({Math.round(imgCrop.y * 100)}%)
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.4}
+                            step={0.02}
+                            value={imgCrop.y}
+                            onChange={(e) => {
+                              const y = Number(e.target.value);
+                              setImgCrop((c) => ({
+                                ...c,
+                                y,
+                                height: Math.min(c.height, 1 - y),
+                              }));
+                            }}
+                            className="w-full"
+                          />
+                        </label>
+                        <label>
+                          Width ({Math.round(imgCrop.width * 100)}%)
+                          <input
+                            type="range"
+                            min={0.3}
+                            max={1 - imgCrop.x}
+                            step={0.02}
+                            value={imgCrop.width}
+                            onChange={(e) =>
+                              setImgCrop((c) => ({
+                                ...c,
+                                width: Number(e.target.value),
+                              }))
+                            }
+                            className="w-full"
+                          />
+                        </label>
+                        <label>
+                          Height ({Math.round(imgCrop.height * 100)}%)
+                          <input
+                            type="range"
+                            min={0.3}
+                            max={1 - imgCrop.y}
+                            step={0.02}
+                            value={imgCrop.height}
+                            onChange={(e) =>
+                              setImgCrop((c) => ({
+                                ...c,
+                                height: Number(e.target.value),
+                              }))
+                            }
+                            className="w-full"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Mandatory Aadhaar Card Front & Back A4 Preset */
+              <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      1. Aadhaar Card Front & Back (Single A4 Sheet)
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Both sides are arranged cleanly on one A4 sheet without stretching.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                    <Lock className="h-3.5 w-3.5" /> Encrypted & Auto-Deleted
+                  </span>
+                </div>
+
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Front Side (Upload or Camera Scan)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png"
+                      capture="environment"
+                      onChange={(e) =>
+                        setAadhaarFront(e.target.files?.[0] || null)
+                      }
+                      className="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
+                    />
+                    {aadhaarFront && (
+                      <div className="mt-3 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-emerald-700 font-medium truncate">
+                            {aadhaarFront.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAadhaarFrontRotate((r) => (r + 90) % 360)
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-slate-700"
+                          >
+                            <RotateCw className="h-3 w-3" /> {aadhaarFrontRotate}°
+                          </button>
+                        </div>
+                        <label className="block">
+                          Reposition Vertical ({Math.round(aadhaarFrontOffsetY * 100)}%)
+                          <input
+                            type="range"
+                            min={-0.12}
+                            max={0.12}
+                            step={0.01}
+                            value={aadhaarFrontOffsetY}
+                            onChange={(e) =>
+                              setAadhaarFrontOffsetY(Number(e.target.value))
+                            }
+                            className="w-full"
+                          />
+                        </label>
+                        <label className="block">
+                          Edge Crop ({Math.round(aadhaarFrontCrop.x * 100)}%)
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.15}
+                            step={0.01}
+                            value={aadhaarFrontCrop.x}
+                            onChange={(e) => {
+                              const pad = Number(e.target.value);
+                              setAadhaarFrontCrop({
+                                x: pad,
+                                y: pad,
+                                width: 1 - pad * 2,
+                                height: 1 - pad * 2,
+                              });
+                            }}
+                            className="w-full"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Back Side (Upload or Camera Scan)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png"
+                      capture="environment"
+                      onChange={(e) =>
+                        setAadhaarBack(e.target.files?.[0] || null)
+                      }
+                      className="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
+                    />
+                    {aadhaarBack && (
+                      <div className="mt-3 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-emerald-700 font-medium truncate">
+                            {aadhaarBack.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAadhaarBackRotate((r) => (r + 90) % 360)
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-slate-700"
+                          >
+                            <RotateCw className="h-3 w-3" /> {aadhaarBackRotate}°
+                          </button>
+                        </div>
+                        <label className="block">
+                          Reposition Vertical ({Math.round(aadhaarBackOffsetY * 100)}%)
+                          <input
+                            type="range"
+                            min={-0.12}
+                            max={0.12}
+                            step={0.01}
+                            value={aadhaarBackOffsetY}
+                            onChange={(e) =>
+                              setAadhaarBackOffsetY(Number(e.target.value))
+                            }
+                            className="w-full"
+                          />
+                        </label>
+                        <label className="block">
+                          Edge Crop ({Math.round(aadhaarBackCrop.x * 100)}%)
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.15}
+                            step={0.01}
+                            value={aadhaarBackCrop.x}
+                            onChange={(e) => {
+                              const pad = Number(e.target.value);
+                              setAadhaarBackCrop({
+                                x: pad,
+                                y: pad,
+                                width: 1 - pad * 2,
+                                height: 1 - pad * 2,
+                              });
+                            }}
+                            className="w-full"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <label className="mt-4 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={aadhaarMasked}
+                    onChange={(e) => setAadhaarMasked(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  <span>
+                    <strong>Mask Aadhaar Number (Masked Aadhaar Mode)</strong> —
+                    covers the first 8 digits directly inside the printed image
+                  </span>
+                </label>
+
+                <div className="mt-4">
+                  <p className="text-xs font-semibold text-slate-700">
+                    A4 Sheet Live Preview (Exact Print Output)
+                  </p>
+                  {previewLoading ? (
+                    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
+                      Generating proportional A4 layout preview...
+                    </div>
+                  ) : aadhaarPreviewUrl ? (
+                    <div className="mt-2 flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-4">
+                      <img
+                        src={aadhaarPreviewUrl}
+                        alt="Aadhaar A4 Sheet Preview"
+                        className="max-h-96 rounded border border-slate-300 bg-white shadow-sm"
+                      />
+                    </div>
+                  ) : (
+                    <div className="mt-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                      Upload both front and back images to preview your A4 sheet.
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                  <strong>Privacy Policy:</strong> Aadhaar uploads are encrypted
+                  with AES-256-GCM, never exposed on public URLs or logs, and
+                  deleted immediately after printing (or within 30 minutes fallback).
+                </div>
+              </div>
+            )}
+
+            {/* Print Preferences */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-base font-bold text-slate-900">
+                2. Print Preferences
+              </h2>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 md:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Copies
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={copies}
+                    onChange={(e) =>
+                      setCopies(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Paper Size
+                  </label>
+                  <select
+                    value={templateType === 'aadhaar' ? 'A4' : paperSize}
+                    disabled={templateType === 'aadhaar'}
+                    onChange={(e) => setPaperSize(e.target.value as PaperSize)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                  >
+                    <option value="A4">A4</option>
+                    <option value="A3">A3</option>
+                    <option value="Legal">Legal</option>
+                    <option value="Letter">Letter</option>
+                    <option value="Photo4x6">Photo 4x6</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Colour Mode
+                  </label>
+                  <select
+                    value={colorMode}
+                    onChange={(e) => setColorMode(e.target.value as ColorMode)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="bw">Black &amp; White</option>
+                    <option value="color">Colour</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Sides
+                  </label>
+                  <select
+                    value={templateType === 'aadhaar' ? 'single' : duplex}
+                    disabled={templateType === 'aadhaar'}
+                    onChange={(e) => setDuplex(e.target.value as DuplexMode)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                  >
+                    <option value="single">Single-sided</option>
+                    <option value="double">Double-sided</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Your Name / Label (Optional, for counter pickup)
+                  </label>
+                  <input
+                    type="text"
+                    value={customerLabel}
+                    onChange={(e) => setCustomerLabel(e.target.value)}
+                    placeholder="e.g. Rahul (CSE 3rd Yr)"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Note for Shopkeeper (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={customerNote}
+                    onChange={(e) => setCustomerNote(e.target.value)}
+                    placeholder="e.g. Spiral bind if possible"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Col: Transparent Price Breakdown & Payment Selection */}
+          <div className="space-y-5">
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-base font-bold text-slate-900">
+                3. Price Summary
+              </h2>
+              {priceSummary && (
+                <div className="mt-3 space-y-2 text-sm">
+                  {priceSummary.lines.map((line) => (
+                    <div
+                      key={line.itemIndex}
+                      className="space-y-1 border-b border-slate-100 pb-2 text-xs text-slate-600"
+                    >
+                      <div className="flex justify-between font-medium text-slate-800">
+                        <span>
+                          {line.effectivePages} pg × {line.copies} copy ({line.paperSize}{' '}
+                          {line.colorMode === 'color' ? 'Colour' : 'B&W'})
+                        </span>
+                        <span>₹{line.basePrintCost.toFixed(2)}</span>
+                      </div>
+                      {line.templateSurcharge > 0 && (
+                        <div className="flex justify-between">
+                          <span>Template ({line.templateType})</span>
+                          <span>+₹{line.templateSurcharge.toFixed(2)}</span>
+                        </div>
+                      )}
+                      {line.duplexDiscount > 0 && (
+                        <div className="flex justify-between text-emerald-700">
+                          <span>Double-sided discount</span>
+                          <span>-₹{line.duplexDiscount.toFixed(2)}</span>
+                        </div>
+                      )}
+                      {line.bulkDiscount > 0 && (
+                        <div className="flex justify-between text-emerald-700">
+                          <span>Bulk discount</span>
+                          <span>-₹{line.bulkDiscount.toFixed(2)}</span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+
+                  <div className="flex justify-between text-xs text-slate-600">
+                    <span>Print Hub Platform Fee</span>
+                    <span className="font-semibold text-emerald-700">₹0.00</span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
+                    <span>Total Payable</span>
+                    <span>₹{priceSummary.totalAmount.toFixed(2)}</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-5 border-t border-slate-200 pt-4">
+                <h3 className="text-sm font-bold text-slate-900">
+                  4. Payment Method
+                </h3>
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={!shop.hasUpiQr && !shop.upiId}
+                    onClick={() => setPaymentMethod('upi')}
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-3 text-xs font-semibold transition ${
+                      paymentMethod === 'upi'
+                        ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
+                        : 'border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40'
+                    }`}
+                  >
+                    <CreditCard className="h-5 w-5" />
+                    Pay via UPI QR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cash')}
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-3 text-xs font-semibold transition ${
+                      paymentMethod === 'cash'
+                        ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
+                        : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Banknote className="h-5 w-5" />
+                    Pay Cash
+                  </button>
+                </div>
+
+                {paymentMethod === 'upi' ? (
+                  <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
+                    After submitting, you&apos;ll see the shop&apos;s UPI QR code to
+                    pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong>. The
+                    shopkeeper manually verifies payment before printing.
+                  </p>
+                ) : (
+                  <p className="mt-2.5 rounded-lg bg-slate-100 p-2.5 text-xs text-slate-700">
+                    Shop cash rule:{' '}
+                    <strong>
+                      {shop.cashPolicy === 'before_printing'
+                        ? 'Pay cash at counter before printing starts'
+                        : 'Pay cash when collecting your prints'}
+                    </strong>
+                    .
+                  </p>
+                )}
+              </div>
+
+              {submitError && (
+                <div className="mt-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{submitError}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || inspecting}
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Printer className="h-4 w-4" />
+                {submitting ? 'Encrypting & Submitting...' : 'Submit Print Order'}
+              </button>
+
+              <p className="mt-3 text-center text-[11px] text-slate-500">
+                Pickup in person at {shop.name}. No home delivery.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600">
+              <div className="flex items-center gap-2 font-semibold text-slate-800">
+                <QrCode className="h-4 w-4 text-blue-600" />
+                Shop Printer &amp; Agent Status
+              </div>
+              <p className="mt-1">
+                {shop.agentOnline
+                  ? 'Windows Local Agent is online and connected.'
+                  : 'Shopkeeper receives orders on desktop dashboard (manual print mode available).'}
+              </p>
+              <p className="mt-1 text-slate-500">
+                {shop.printers.length} printer(s) configured at this shop.
+              </p>
+            </div>
+          </div>
+        </form>
+      </main>
+    </div>
+  );
+}

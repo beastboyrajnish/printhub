@@ -1,0 +1,77 @@
+import * as path from 'path';
+import * as dotenv from 'dotenv';
+
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
+
+export interface AppEnvConfig {
+  nodeEnv: string;
+  port: number;
+  appPublicUrl: string;
+  apiPublicUrl: string;
+  corsOrigin: string;
+  databaseUrl: string;
+  jwtSecret: string;
+  jwtExpiresIn: string;
+  fileSigningSecret: string;
+  fileEncryptionKeyHex: string;
+  privateStorageDir: string;
+  maxUploadSizeBytes: number;
+  maxPdfPages: number;
+  printedFileFallbackDeleteMinutes: number;
+  failedOrderRetentionHours: number;
+  abandonedOrderRetentionHours: number;
+  malwareScannerDriver: 'noop' | 'clamav';
+  clamavHost: string;
+  clamavPort: number;
+  subscriptionPriceInr: number;
+  subscriptionTrialDays: number;
+  subscriptionDefaultGraceDays: number;
+}
+
+export function getEnvConfig(): AppEnvConfig {
+  const storageDir = process.env.PRIVATE_STORAGE_DIR || './storage/private';
+  return {
+    nodeEnv: process.env.NODE_ENV || 'development',
+    port: Number(process.env.PORT || 4000),
+    appPublicUrl: process.env.APP_PUBLIC_URL || 'http://localhost:3000',
+    apiPublicUrl: process.env.API_PUBLIC_URL || 'http://localhost:4000',
+    corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    databaseUrl:
+      process.env.DATABASE_URL ||
+      'postgresql://postgres:postgres@localhost:5432/printhub',
+    jwtSecret:
+      process.env.JWT_SECRET ||
+      'dev-only-change-me-super-secret-jwt-key-32-chars-min',
+    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    fileSigningSecret:
+      process.env.FILE_SIGNING_SECRET ||
+      'dev-only-change-me-hmac-signing-secret-32-chars',
+    fileEncryptionKeyHex:
+      process.env.FILE_ENCRYPTION_KEY ||
+      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    privateStorageDir: path.isAbsolute(storageDir)
+      ? storageDir
+      : path.resolve(process.cwd(), storageDir),
+    maxUploadSizeBytes: Number(process.env.MAX_UPLOAD_SIZE_MB || 25) * 1024 * 1024,
+    maxPdfPages: Number(process.env.MAX_PDF_PAGES || 200),
+    printedFileFallbackDeleteMinutes: Number(
+      process.env.PRINTED_FILE_FALLBACK_DELETE_MINUTES || 30,
+    ),
+    failedOrderRetentionHours: Number(
+      process.env.FAILED_ORDER_RETENTION_HOURS || 24,
+    ),
+    abandonedOrderRetentionHours: Number(
+      process.env.ABANDONED_ORDER_RETENTION_HOURS || 6,
+    ),
+    malwareScannerDriver:
+      process.env.MALWARE_SCANNER_DRIVER === 'clamav' ? 'clamav' : 'noop',
+    clamavHost: process.env.CLAMAV_HOST || '127.0.0.1',
+    clamavPort: Number(process.env.CLAMAV_PORT || 3310),
+    subscriptionPriceInr: Number(process.env.SUBSCRIPTION_PLAN_PRICE_INR || 199),
+    subscriptionTrialDays: Number(process.env.SUBSCRIPTION_TRIAL_DAYS || 15),
+    subscriptionDefaultGraceDays: Number(
+      process.env.SUBSCRIPTION_DEFAULT_GRACE_DAYS || 5,
+    ),
+  };
+}

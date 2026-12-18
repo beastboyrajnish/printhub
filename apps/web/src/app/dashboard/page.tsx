@@ -1,0 +1,852 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { io } from 'socket.io-client';
+import {
+  LayoutDashboard,
+  Inbox,
+  Printer,
+  CheckCircle2,
+  AlertOctagon,
+  ListOrdered,
+  IndianRupee,
+  QrCode,
+  Store,
+  CreditCard,
+  BarChart3,
+  Bell,
+  Settings,
+  Play,
+  Pause,
+  OctagonAlert,
+  LogOut,
+  Volume2,
+  VolumeX,
+  ExternalLink,
+} from 'lucide-react';
+import { apiFetch, API_URL, clearStoredAuth, getStoredAuth } from '@/lib/api';
+import { BrandLogo } from '@/components/BrandLogo';
+import { StatusBadge } from '@/components/StatusBadge';
+import { OrderDetailModal } from '@/components/dashboard/OrderDetailModal';
+import {
+  PrinterManagementPanel,
+  PrintQueuePanel,
+} from '@/components/dashboard/PrinterPanels';
+import {
+  PricingSettingsPanel,
+  SubscriptionPanel,
+  UpiAndProfilePanel,
+} from '@/components/dashboard/SettingsPanels';
+
+type DashboardView =
+  | 'overview'
+  | 'new_orders'
+  | 'active_orders'
+  | 'completed_orders'
+  | 'failed_orders'
+  | 'printers'
+  | 'print_queue'
+  | 'pricing'
+  | 'upi_qr'
+  | 'profile'
+  | 'subscription'
+  | 'reports'
+  | 'notifications'
+  | 'account';
+
+function playAlertChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(1174, ctx.currentTime + 0.1);
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+  } catch {
+    // Audio playback blocked before user gesture
+  }
+}
+
+export default function ShopkeeperDashboardPage() {
+  const router = useRouter();
+  const [auth, setAuth] = useState<ReturnType<typeof getStoredAuth>>(null);
+  const [view, setView] = useState<DashboardView>('overview');
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [state, setState] = useState<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [orders, setOrders] = useState<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [printers, setPrinters] = useState<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [queue, setQueue] = useState<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [notifications, setNotifications] = useState<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [reports, setReports] = useState<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [staffForm, setStaffForm] = useState({
+    fullName: '',
+    email: '',
+    password: '',
+  });
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [toast, setToast] = useState<{ title: string; body: string } | null>(
+    null,
+  );
+
+  async function loadAll(token: string, role: string) {
+    try {
+      const [meState, ordList, prnList, qList, notifList, rep] =
+        await Promise.all([
+          apiFetch('/shops/me', { token }),
+          apiFetch<unknown[]>('/orders', { token }),
+          apiFetch<unknown[]>('/printers', { token }),
+          apiFetch<unknown[]>('/printers/queue', { token }),
+          apiFetch<unknown[]>('/notifications', { token }),
+          apiFetch('/shops/me/reports', { token }),
+        ]);
+      setState(meState);
+      setSoundEnabled(
+        Boolean((meState as { shop: { sound_alerts_enabled: boolean } }).shop?.sound_alerts_enabled ?? true),
+      );
+      setOrders(ordList);
+      setPrinters(prnList);
+      setQueue(qList);
+      setNotifications(notifList);
+      setReports(rep);
+
+      if (role === 'shopkeeper') {
+        const st = await apiFetch<unknown[]>('/auth/staff', { token });
+        setStaffList(st);
+      }
+    } catch {
+      clearStoredAuth();
+      router.push('/login');
+    }
+  }
+
+  useEffect(() => {
+    const stored = getStoredAuth();
+    if (!stored || !['shopkeeper', 'staff'].includes(stored.user.role)) {
+      router.push('/login');
+      return;
+    }
+    setAuth(stored);
+    loadAll(stored.accessToken, stored.user.role);
+
+    const socket = io(`${API_URL}/realtime`, { transports: ['websocket'] });
+    socket.on('connect', () => {
+      socket.emit('join_shop', { token: stored.accessToken });
+    });
+
+    const onEvent = (payload: { notification?: { title: string; body: string } }) => {
+      if (payload?.notification) {
+        setToast({
+          title: payload.notification.title,
+          body: payload.notification.body,
+        });
+        if (soundEnabled) playAlertChime();
+        if (
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          new Notification(payload.notification.title, {
+            body: payload.notification.body,
+          });
+        }
+      }
+      loadAll(stored.accessToken, stored.user.role);
+    };
+
+    socket.on('order.created', onEvent);
+    socket.on('payment.reported', onEvent);
+    socket.on('print_job.updated', onEvent);
+    socket.on('printer.unavailable', onEvent);
+    socket.on('printing_control.updated', () =>
+      loadAll(stored.accessToken, stored.user.role),
+    );
+
+    return () => {
+      socket.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function setControlState(
+    nextState: 'running' | 'paused' | 'emergency_stopped',
+  ) {
+    if (!auth) return;
+    if (
+      nextState === 'emergency_stopped' &&
+      !confirm(
+        'Trigger EMERGENCY STOP? This immediately blocks all pending Print Hub job dispatches.',
+      )
+    ) {
+      return;
+    }
+    await apiFetch('/printers/controls', {
+      method: 'POST',
+      token: auth.accessToken,
+      body: JSON.stringify({ state: nextState }),
+    });
+    loadAll(auth.accessToken, auth.user.role);
+  }
+
+  async function createStaff(e: React.FormEvent) {
+    e.preventDefault();
+    if (!auth) return;
+    await apiFetch('/auth/staff', {
+      method: 'POST',
+      token: auth.accessToken,
+      body: JSON.stringify(staffForm),
+    });
+    setStaffForm({ fullName: '', email: '', password: '' });
+    loadAll(auth.accessToken, auth.user.role);
+  }
+
+  if (!state || !auth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+        Loading Shopkeeper Dashboard...
+      </div>
+    );
+  }
+
+  const { shop, pricing, subscription, overview, devices } = state;
+  const controlState: 'running' | 'paused' | 'emergency_stopped' =
+    shop.printing_control_state;
+  const unreadCount = notifications.filter((n) => !n.read_at).length;
+
+  const newOrders = orders.filter((o) =>
+    ['pending', 'payment_pending', 'awaiting_payment_verification'].includes(
+      o.status,
+    ),
+  );
+  const activeOrders = orders.filter((o) =>
+    ['accepted', 'queued', 'printing', 'printed', 'ready_for_pickup'].includes(
+      o.status,
+    ),
+  );
+  const completedOrders = orders.filter((o) => o.status === 'collected');
+  const failedOrders = orders.filter((o) =>
+    ['print_failed', 'rejected', 'cancelled', 'refund_pending', 'expired'].includes(
+      o.status,
+    ),
+  );
+
+  const nav: Array<{
+    id: DashboardView;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'new_orders', label: 'New Orders', icon: <Inbox className="h-4 w-4" />, badge: newOrders.length },
+    { id: 'active_orders', label: 'Active Orders', icon: <Printer className="h-4 w-4" />, badge: activeOrders.length },
+    { id: 'completed_orders', label: 'Completed Orders', icon: <CheckCircle2 className="h-4 w-4" /> },
+    { id: 'failed_orders', label: 'Failed Orders', icon: <AlertOctagon className="h-4 w-4" />, badge: failedOrders.length },
+    { id: 'printers', label: 'Printer Management', icon: <Printer className="h-4 w-4" /> },
+    { id: 'print_queue', label: 'Print Queue', icon: <ListOrdered className="h-4 w-4" /> },
+    { id: 'pricing', label: 'Pricing Settings', icon: <IndianRupee className="h-4 w-4" /> },
+    { id: 'upi_qr', label: 'UPI QR Settings', icon: <QrCode className="h-4 w-4" /> },
+    { id: 'profile', label: 'Shop Profile & Branding', icon: <Store className="h-4 w-4" /> },
+    { id: 'subscription', label: 'Subscription', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" />, badge: unreadCount },
+    { id: 'account', label: 'Account Settings', icon: <Settings className="h-4 w-4" /> },
+  ];
+
+  function renderOrderTable(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    list: any[],
+    emptyText: string,
+  ) {
+    return (
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <table className="w-full text-left text-xs">
+          <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+            <tr>
+              <th className="px-4 py-3">Order ID</th>
+              <th className="px-4 py-3">Document &amp; Preferences</th>
+              <th className="px-4 py-3">Price</th>
+              <th className="px-4 py-3">Payment</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {list.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                  {emptyText}
+                </td>
+              </tr>
+            ) : (
+              list.map((o) => (
+                <tr key={o.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3">
+                    <p className="font-bold text-slate-900">{o.order_code}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {o.customer_label} •{' '}
+                      {new Date(o.created_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </p>
+                  </td>
+                  <td className="px-4 py-3">
+                    {(o.items || []).map((it: { id: string; displayName: string; copies: number; paperSize: string; colorMode: string; duplex: string }) => (
+                      <div key={it.id}>
+                        <p className="font-semibold text-slate-800">
+                          {it.displayName}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {it.copies}× {it.paperSize} •{' '}
+                          {it.colorMode.toUpperCase()} • {it.duplex}
+                        </p>
+                      </div>
+                    ))}
+                  </td>
+                  <td className="px-4 py-3 font-bold text-slate-900">
+                    ₹{Number(o.total_amount).toFixed(2)}
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="font-semibold uppercase">
+                      {o.payment_method}
+                    </span>{' '}
+                    <StatusBadge value={o.payment_status} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <StatusBadge value={o.status} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => setSelectedOrderId(o.id)}
+                      className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                    >
+                      Open Details
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen bg-slate-50">
+      {/* Left Sidebar (All 14 Views) */}
+      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
+        <div className="border-b border-slate-200 p-4">
+          <BrandLogo size="sm" subtitle={shop.name} />
+          <Link
+            href={`/shop/${shop.slug}`}
+            target="_blank"
+            className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+          >
+            Open Customer QR Page <ExternalLink className="h-3 w-3" />
+          </Link>
+        </div>
+
+        <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
+          {nav.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setView(item.id)}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
+                view === item.id
+                  ? 'bg-blue-50 font-semibold text-blue-700'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                {item.icon}
+                {item.label}
+              </span>
+              {typeof item.badge === 'number' && item.badge > 0 && (
+                <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+
+        <div className="border-t border-slate-200 p-3">
+          <p className="truncate px-2 text-xs font-semibold text-slate-800">
+            {auth.user.fullName}
+          </p>
+          <p className="truncate px-2 text-[11px] uppercase text-slate-500">
+            {auth.user.role}
+          </p>
+          <button
+            onClick={() => {
+              clearStoredAuth();
+              router.push('/login');
+            }}
+            className="mt-2 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex flex-1 flex-col">
+        {/* Prominent Persistent Printing Controls Bar */}
+        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-6 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Print Hub Controls:
+              </span>
+              <StatusBadge value={controlState} />
+              {controlState !== 'running' && (
+                <span className="text-xs text-amber-800">
+                  New Print Hub dispatches are halted; active hardware finishes its current page unless stopped on the physical printer.
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setControlState('running')}
+                disabled={controlState === 'running'}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+              >
+                <Play className="h-3.5 w-3.5" /> Start Print Hub Printing
+              </button>
+              <button
+                onClick={() => setControlState('paused')}
+                disabled={controlState === 'paused'}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+              >
+                <Pause className="h-3.5 w-3.5" /> Pause Printing
+              </button>
+              <button
+                onClick={() => setControlState('emergency_stopped')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+              >
+                <OctagonAlert className="h-3.5 w-3.5" /> Emergency Stop
+              </button>
+              <button
+                onClick={() => {
+                  setSoundEnabled((v) => !v);
+                  if (
+                    typeof Notification !== 'undefined' &&
+                    Notification.permission === 'default'
+                  ) {
+                    Notification.requestPermission();
+                  }
+                }}
+                title="Toggle sound & desktop notifications"
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-4 w-4 text-blue-600" />
+                ) : (
+                  <VolumeX className="h-4 w-4 text-slate-400" />
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {toast && (
+          <div className="mx-6 mt-4 flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-950">
+            <div>
+              <strong>{toast.title}:</strong> {toast.body}
+            </div>
+            <button
+              onClick={() => setToast(null)}
+              className="font-semibold text-blue-700 hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <main className="flex-1 p-6">
+          {view === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-semibold text-slate-500">
+                    Today&apos;s Orders
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {overview.todayOrders}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Pending: {overview.pendingOrders} • Printing: {overview.printingOrders}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-semibold text-slate-500">
+                    Completed Orders
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {overview.completedOrders}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Today Revenue: ₹{overview.todayRevenue.toFixed(2)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-semibold text-slate-500">
+                    Printers &amp; Printing Status
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {overview.printersOnline} / {overview.printersTotal} Online
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Print Hub: {controlState}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-semibold text-slate-500">
+                    Subscription Status
+                  </p>
+                  <div className="mt-1">
+                    <StatusBadge value={subscription?.status || 'trial'} />
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Expires:{' '}
+                    {subscription
+                      ? new Date(
+                          subscription.current_period_end ||
+                            subscription.trial_ends_at,
+                        ).toLocaleDateString()
+                      : '—'}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <h2 className="mb-3 text-base font-bold text-slate-900">
+                  Incoming Orders Requiring Attention ({newOrders.length})
+                </h2>
+                {renderOrderTable(
+                  newOrders,
+                  'No pending orders right now. Share your Shop QR code with walk-in customers!',
+                )}
+              </div>
+            </div>
+          )}
+
+          {view === 'new_orders' && (
+            <div className="space-y-4">
+              <h1 className="text-xl font-bold text-slate-900">New Orders</h1>
+              {renderOrderTable(newOrders, 'No new orders awaiting action.')}
+            </div>
+          )}
+
+          {view === 'active_orders' && (
+            <div className="space-y-4">
+              <h1 className="text-xl font-bold text-slate-900">Active Orders</h1>
+              {renderOrderTable(activeOrders, 'No orders currently queued or printing.')}
+            </div>
+          )}
+
+          {view === 'completed_orders' && (
+            <div className="space-y-4">
+              <h1 className="text-xl font-bold text-slate-900">Completed Orders</h1>
+              {renderOrderTable(completedOrders, 'No collected orders yet.')}
+            </div>
+          )}
+
+          {view === 'failed_orders' && (
+            <div className="space-y-4">
+              <h1 className="text-xl font-bold text-slate-900">
+                Failed, Rejected &amp; Refund-Pending Orders
+              </h1>
+              {renderOrderTable(failedOrders, 'No failed or rejected orders.')}
+            </div>
+          )}
+
+          {view === 'printers' && (
+            <PrinterManagementPanel
+              token={auth.accessToken}
+              printers={printers}
+              devices={devices}
+              onReload={() => loadAll(auth.accessToken, auth.user.role)}
+            />
+          )}
+
+          {view === 'print_queue' && (
+            <PrintQueuePanel
+              token={auth.accessToken}
+              queue={queue}
+              printers={printers}
+              onReload={() => loadAll(auth.accessToken, auth.user.role)}
+            />
+          )}
+
+          {view === 'pricing' && (
+            <PricingSettingsPanel
+              token={auth.accessToken}
+              pricing={pricing}
+              onSaved={() => loadAll(auth.accessToken, auth.user.role)}
+            />
+          )}
+
+          {view === 'upi_qr' && (
+            <UpiAndProfilePanel
+              token={auth.accessToken}
+              shop={shop}
+              mode="upi"
+              onSaved={() => loadAll(auth.accessToken, auth.user.role)}
+            />
+          )}
+
+          {view === 'profile' && (
+            <UpiAndProfilePanel
+              token={auth.accessToken}
+              shop={shop}
+              mode="profile"
+              onSaved={() => loadAll(auth.accessToken, auth.user.role)}
+            />
+          )}
+
+          {view === 'subscription' && (
+            <SubscriptionPanel
+              token={auth.accessToken}
+              subscription={subscription}
+              onReload={() => loadAll(auth.accessToken, auth.user.role)}
+            />
+          )}
+
+          {view === 'reports' && reports && (
+            <div className="space-y-6">
+              <h1 className="text-xl font-bold text-slate-900">
+                Sales &amp; Order Reports
+              </h1>
+              <div className="grid gap-6 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Last 14 Days Daily Summary
+                  </h3>
+                  <table className="mt-3 w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 text-slate-500">
+                      <tr>
+                        <th className="py-2">Date</th>
+                        <th className="py-2">Orders</th>
+                        <th className="py-2">Revenue</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {reports.daily.length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="py-4 text-center text-slate-500">
+                            No orders recorded in last 14 days.
+                          </td>
+                        </tr>
+                      ) : (
+                        reports.daily.map((d: { day: string; orders: number; revenue: string }) => (
+                          <tr key={d.day}>
+                            <td className="py-2">{d.day}</td>
+                            <td className="py-2">{d.orders}</td>
+                            <td className="py-2 font-semibold">₹{d.revenue}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Orders by Template &amp; Payment
+                  </h3>
+                  <div className="mt-3 space-y-2 text-xs">
+                    {reports.byTemplate.map((t: { template_type: string; count: number; total: string }) => (
+                      <div
+                        key={t.template_type}
+                        className="flex justify-between rounded bg-slate-50 px-3 py-2"
+                      >
+                        <span className="font-semibold uppercase">
+                          {t.template_type}
+                        </span>
+                        <span>
+                          {t.count} order(s) • ₹{t.total}
+                        </span>
+                      </div>
+                    ))}
+                    {reports.byPayment.map((p: { payment_method: string; verification_status: string; count: number; total: string }, i: number) => (
+                      <div
+                        key={i}
+                        className="flex justify-between rounded border border-slate-100 px-3 py-2"
+                      >
+                        <span>
+                          {p.payment_method.toUpperCase()} ({p.verification_status})
+                        </span>
+                        <span>
+                          {p.count} • ₹{p.total}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {view === 'notifications' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h1 className="text-xl font-bold text-slate-900">
+                  Desktop Notifications
+                </h1>
+                <button
+                  onClick={async () => {
+                    await apiFetch('/notifications/read-all', {
+                      method: 'PATCH',
+                      token: auth.accessToken,
+                    });
+                    loadAll(auth.accessToken, auth.user.role);
+                  }}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Mark All Read
+                </button>
+              </div>
+              <div className="space-y-2">
+                {notifications.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                    No notifications yet.
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`rounded-xl border p-4 text-xs ${
+                        n.read_at
+                          ? 'border-slate-200 bg-white'
+                          : 'border-blue-200 bg-blue-50/60'
+                      }`}
+                    >
+                      <div className="flex justify-between">
+                        <strong className="text-sm text-slate-900">
+                          {n.title}
+                        </strong>
+                        <span className="text-slate-500">
+                          {new Date(n.created_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-700">{n.body}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {view === 'account' && (
+            <div className="space-y-6">
+              <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h2 className="text-base font-bold text-slate-900">
+                  Account &amp; Staff Access
+                </h2>
+                <p className="mt-1 text-xs text-slate-600">
+                  Signed in as <strong>{auth.user.email}</strong> ({auth.user.role}).
+                </p>
+
+                {auth.user.role === 'shopkeeper' && (
+                  <div className="mt-5 space-y-4">
+                    <form
+                      onSubmit={createStaff}
+                      className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-4"
+                    >
+                      <input
+                        type="text"
+                        required
+                        placeholder="Staff Full Name"
+                        value={staffForm.fullName}
+                        onChange={(e) =>
+                          setStaffForm((s) => ({ ...s, fullName: e.target.value }))
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="email"
+                        required
+                        placeholder="Staff Email"
+                        value={staffForm.email}
+                        onChange={(e) =>
+                          setStaffForm((s) => ({ ...s, email: e.target.value }))
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        placeholder="Password (min 8)"
+                        value={staffForm.password}
+                        onChange={(e) =>
+                          setStaffForm((s) => ({ ...s, password: e.target.value }))
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                      >
+                        Add Staff Member
+                      </button>
+                    </form>
+
+                    <div className="space-y-2">
+                      {staffList.map((u) => (
+                        <div
+                          key={u.id}
+                          className="flex items-center justify-between rounded-lg border border-slate-200 px-4 py-2.5 text-xs"
+                        >
+                          <div>
+                            <p className="font-semibold text-slate-900">
+                              {u.full_name} ({u.role})
+                            </p>
+                            <p className="text-slate-500">{u.email}</p>
+                          </div>
+                          <StatusBadge value={u.is_active ? 'active' : 'suspended'} />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {selectedOrderId && (
+        <OrderDetailModal
+          orderId={selectedOrderId}
+          token={auth.accessToken}
+          onClose={() => setSelectedOrderId(null)}
+          onUpdated={() => loadAll(auth.accessToken, auth.user.role)}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,82 @@
+name: Print Hub CI & Windows Local Agent Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: API, Web & PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: printhub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/printhub
+      JWT_SECRET: ci-only-secret-key-at-least-32-characters-long
+      FILE_SIGNING_SECRET: ci-only-hmac-signing-secret-32-chars-long
+      FILE_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      PRIVATE_STORAGE_DIR: /tmp/printhub-ci-storage
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared, API, and Web
+        run: npm run build:shared && npm run build:api && npm run build:web
+
+      - name: Run database migrations and dev seed
+        run: |
+          npm run db:migrate
+          NODE_ENV=development npm run db:seed
+
+      - name: Run integration and security tests
+        run: npm run test:api
+
+  build-windows-agent:
+    name: Build Windows Local Agent (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish PrintHubLocalAgent.exe (win-x64)
+        shell: pwsh
+        run: |
+          cd agents/PrintHub.LocalAgent
+          ./installer/Build-Installer.ps1
+
+      - name: Upload Windows Local Agent Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrintHubLocalAgent-win-x64
+          path: agents/PrintHub.LocalAgent/dist/win-x64/
