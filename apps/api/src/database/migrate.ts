@@ -5,7 +5,14 @@ import { getEnvConfig } from '../common/config/env';
 
 async function runMigrations(): Promise<void> {
   const env = getEnvConfig();
-  const pool = new Pool({ connectionString: env.databaseUrl });
+  const isLocalDb =
+    env.databaseUrl.includes('localhost') ||
+    env.databaseUrl.includes('127.0.0.1') ||
+    env.databaseUrl.includes('@postgres:');
+  const pool = new Pool({
+    connectionString: env.databaseUrl,
+    ssl: isLocalDb ? undefined : { rejectUnauthorized: false },
+  });
   const migrationsDir = path.resolve(__dirname, '../../migrations');
 
   try {

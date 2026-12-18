@@ -8,8 +8,13 @@ export class DatabaseService implements OnModuleDestroy {
 
   constructor() {
     const env = getEnvConfig();
+    const isLocalDb =
+      env.databaseUrl.includes('localhost') ||
+      env.databaseUrl.includes('127.0.0.1') ||
+      env.databaseUrl.includes('@postgres:');
     this.pool = new Pool({
       connectionString: env.databaseUrl,
+      ssl: isLocalDb ? undefined : { rejectUnauthorized: false },
       max: 20,
       idleTimeoutMillis: 30000,
     });
