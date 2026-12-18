@@ -13,3 +13,6 @@ apps/api/storage/
 agents/PrintHub.LocalAgent/**/bin/
 agents/PrintHub.LocalAgent/**/obj/
 .DS_Store
+.wrangler/
+.cloudflare/
+.vinext/
