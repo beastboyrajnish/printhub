@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Monitor, Plus, RefreshCw, KeyRound } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { Monitor, Plus, RefreshCw, KeyRound, Download } from 'lucide-react';
+import { API_URL, apiFetch } from '@/lib/api';
 import { StatusBadge } from '@/components/StatusBadge';
+
+const WINDOWS_AGENT_DOWNLOAD_URL =
+  process.env.NEXT_PUBLIC_WINDOWS_AGENT_URL ||
+  'https://github.com/beastboyrajnish/printhub/releases/latest/download/PrintHubLocalAgent-win-x64.zip';
 
 export function PrinterManagementPanel({
   token,
@@ -88,12 +92,22 @@ export function PrinterManagementPanel({
               and dispatch authorized jobs directly to Windows Print Spooler.
             </p>
           </div>
-          <button
-            onClick={generatePairingCode}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            <KeyRound className="h-3.5 w-3.5" /> Generate Pairing Code
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={WINDOWS_AGENT_DOWNLOAD_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              <Download className="h-3.5 w-3.5" /> Download Windows Agent (.zip)
+            </a>
+            <button
+              onClick={generatePairingCode}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              <KeyRound className="h-3.5 w-3.5" /> Generate Pairing Code
+            </button>
+          </div>
         </div>
 
         {pairingInfo && (
@@ -105,7 +119,7 @@ export function PrinterManagementPanel({
               {pairingInfo.pairingCode}
             </p>
             <p className="mt-1 text-xs text-blue-800">
-              Expires at {new Date(pairingInfo.expiresAt).toLocaleTimeString()}.
+              Backend API URL: <span className="font-mono font-semibold">{API_URL}</span> • Expires at {new Date(pairingInfo.expiresAt).toLocaleTimeString()}.
             </p>
           </div>
         )}
