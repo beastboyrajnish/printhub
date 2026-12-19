@@ -58,7 +58,7 @@ public sealed class WindowsSpoolerPrinterDriver : IPrinterDriver
             }
             if (paperSizes.Count == 0) paperSizes.Add("A4");
 
-            var info = queueStatusMap.TryGetValue(printerName, out var found)
+            (string Status, string Port, string Driver) info = queueStatusMap.TryGetValue(printerName, out var found)
                 ? found
                 : ("online", "", "");
 
