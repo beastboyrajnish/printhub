@@ -108,7 +108,7 @@ export class AuthService {
         `INSERT INTO shops (
           slug, name, address, city, contact_phone, contact_email, upi_id,
           status, is_verified, acceptance_mode, cash_policy
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', false, 'manual', 'at_pickup')
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', false, 'auto', 'at_pickup')
         RETURNING id, slug, name, status`,
         [
           slug,

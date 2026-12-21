@@ -8,7 +8,6 @@ import {
   LayoutDashboard,
   Inbox,
   Printer,
-  CheckCircle2,
   AlertOctagon,
   ListOrdered,
   IndianRupee,
@@ -44,7 +43,6 @@ type DashboardView =
   | 'overview'
   | 'new_orders'
   | 'active_orders'
-  | 'completed_orders'
   | 'failed_orders'
   | 'printers'
   | 'print_queue'
@@ -391,7 +389,6 @@ export default function ShopkeeperDashboardPage() {
       o.status,
     ),
   );
-  const completedOrders = orders.filter((o) => o.status === 'collected');
   const failedOrders = orders.filter((o) =>
     ['print_failed', 'rejected', 'cancelled', 'refund_pending', 'expired'].includes(
       o.status,
@@ -407,7 +404,6 @@ export default function ShopkeeperDashboardPage() {
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'new_orders', label: 'New Orders', icon: <Inbox className="h-4 w-4" />, badge: newOrders.length },
     { id: 'active_orders', label: 'Active Orders', icon: <Printer className="h-4 w-4" />, badge: activeOrders.length },
-    { id: 'completed_orders', label: 'Completed Orders', icon: <CheckCircle2 className="h-4 w-4" /> },
     { id: 'failed_orders', label: 'Failed Orders', icon: <AlertOctagon className="h-4 w-4" />, badge: failedOrders.length },
     { id: 'printers', label: 'Printer Management', icon: <Printer className="h-4 w-4" /> },
     { id: 'print_queue', label: 'Print Queue', icon: <ListOrdered className="h-4 w-4" /> },
@@ -705,13 +701,6 @@ export default function ShopkeeperDashboardPage() {
             <div className="space-y-4">
               <h1 className="text-xl font-bold text-slate-900">Active Orders</h1>
               {renderOrderTable(activeOrders, 'No orders currently queued or printing.')}
-            </div>
-          )}
-
-          {view === 'completed_orders' && (
-            <div className="space-y-4">
-              <h1 className="text-xl font-bold text-slate-900">Completed Orders</h1>
-              {renderOrderTable(completedOrders, 'No collected orders yet.')}
             </div>
           )}
 

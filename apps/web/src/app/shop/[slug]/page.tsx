@@ -421,7 +421,7 @@ export default function ShopQrPage({
                 </p>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <span className="text-slate-500">Aadhaar / PAN / ID</span>
+                <span className="text-slate-500">Aadhaar / ID Card</span>
                 <p className="font-bold text-slate-900">
                   ₹{shop.pricing.template_rates.aadhaar}
                 </p>
@@ -484,12 +484,15 @@ export default function ShopQrPage({
                           <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                             Future Ready
                           </span>
+                        ) : (tpl.type === 'aadhaar' || tpl.type === 'id_card') ? (
+                          <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            ₹{shop.pricing.template_rates.aadhaar ?? 20}
+                          </span>
                         ) : (
-                          (tpl.type === 'aadhaar' ||
-                            tpl.type === 'pan' ||
-                            tpl.type === 'id_card') && (
-                            <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                              ₹{shop.pricing.template_rates.aadhaar ?? 20}
+                          tpl.type === 'pan' && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                              B&amp;W ₹{shop.pricing.rate_a4_bw} / Colour ₹
+                              {shop.pricing.rate_a4_color}
                             </span>
                           )
                         )}

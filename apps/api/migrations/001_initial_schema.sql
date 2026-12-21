@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS shops (
   status VARCHAR(32) NOT NULL DEFAULT 'pending_verification'
     CHECK (status IN ('pending_verification', 'active', 'suspended')),
   is_verified BOOLEAN NOT NULL DEFAULT FALSE,
-  acceptance_mode VARCHAR(16) NOT NULL DEFAULT 'manual'
+  acceptance_mode VARCHAR(16) NOT NULL DEFAULT 'auto'
     CHECK (acceptance_mode IN ('manual', 'auto')),
   cash_policy VARCHAR(24) NOT NULL DEFAULT 'at_pickup'
     CHECK (cash_policy IN ('before_printing', 'at_pickup')),
@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS orders (
       'print_failed',
       'expired'
     )),
-  acceptance_mode VARCHAR(16) NOT NULL DEFAULT 'manual'
+  acceptance_mode VARCHAR(16) NOT NULL DEFAULT 'auto'
     CHECK (acceptance_mode IN ('manual', 'auto')),
   assigned_staff_id UUID REFERENCES shop_users(id) ON DELETE SET NULL,
   selected_printer_id UUID REFERENCES printers(id) ON DELETE SET NULL,

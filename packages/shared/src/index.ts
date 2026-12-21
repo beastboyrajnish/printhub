@@ -272,6 +272,10 @@ export interface ShopPricingConfig {
   currency: string;
   rate_a4_bw: number;
   rate_a4_color: number;
+  double_sided_rates?: {
+    bw: number;
+    color: number;
+  };
   double_sided_discount_per_page: number;
   double_sided_multiplier: number;
   other_paper_rates: OtherPaperRateMap;
@@ -379,7 +383,6 @@ export function calculateOrderPricing(
 
     const isFlatCardTemplate =
       item.templateType === 'aadhaar' ||
-      item.templateType === 'pan' ||
       item.templateType === 'id_card';
 
     let unitPageRate = 0;
@@ -389,7 +392,7 @@ export function calculateOrderPricing(
     let additionalCopyDiscount = 0;
 
     if (isFlatCardTemplate) {
-      // Aadhaar, PAN, and College ID share the same flat template rate per copy
+      // Aadhaar and College/Office ID share the same flat template rate per copy
       // without adding A4 B&W or Colour page charges on top.
       const sharedCardRate = Number(pricing.template_rates?.aadhaar ?? 0);
       templateSurcharge = roundCurrency(sharedCardRate * copies);
@@ -399,7 +402,12 @@ export function calculateOrderPricing(
           ? Number(pricing.rate_a4_color)
           : Number(pricing.rate_a4_bw);
 
-      if (item.paperSize !== 'A4' && pricing.other_paper_rates[item.paperSize]) {
+      if (item.paperSize === 'A4' && item.duplex === 'double' && pricing.double_sided_rates) {
+        unitPageRate =
+          item.colorMode === 'color'
+            ? Number(pricing.double_sided_rates.color)
+            : Number(pricing.double_sided_rates.bw);
+      } else if (item.paperSize !== 'A4' && pricing.other_paper_rates[item.paperSize]) {
         const customPaper = pricing.other_paper_rates[item.paperSize];
         unitPageRate =
           item.colorMode === 'color'
@@ -411,10 +419,18 @@ export function calculateOrderPricing(
         totalImpressions * unitPageRate * Number(pricing.double_sided_multiplier ?? 1),
       );
 
-      const templateRate = Number(pricing.template_rates?.[item.templateType] ?? 0);
+      // PAN card uses normal B&W / Colour per-page pricing (no extra template surcharge)
+      const templateRate =
+        item.templateType === 'pan'
+          ? 0
+          : Number(pricing.template_rates?.[item.templateType] ?? 0);
       templateSurcharge = roundCurrency(templateRate);
 
-      if (item.duplex === 'double' && effectivePages >= 2) {
+      if (
+        !pricing.double_sided_rates &&
+        item.duplex === 'double' &&
+        effectivePages >= 2
+      ) {
         const sheetPairs = Math.floor(effectivePages / 2) * copies;
         duplexDiscount = roundCurrency(
           sheetPairs * Number(pricing.double_sided_discount_per_page ?? 0),

@@ -263,10 +263,10 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         )
         .expect(201);
 
-      // Flat card template rate = ₹20 (same for Aadhaar, PAN, College ID, regardless of B&W/Colour)
+      // Flat card template rate = ₹20 (same for Aadhaar & College ID)
       expect(idOrderRes.body.totalAmount).toBe(20);
 
-      // Single-side PAN Card centered on top of A4 sheet (also flat ₹20)
+      // Single-side PAN Card centered on top of A4 sheet (uses normal B&W / Colour rate)
       const panPrev = await request(app.getHttpServer())
         .post('/documents/aadhaar-preview')
         .attach('front', samplePng, {
@@ -300,7 +300,7 @@ describe('Print Hub Complete End-to-End Workflows', () => {
           }),
         )
         .expect(201);
-      expect(panOrderRes.body.totalAmount).toBe(20);
+      expect(panOrderRes.body.totalAmount).toBe(2);
 
       const croppedDocRes = await request(app.getHttpServer())
         .post('/orders/shop/campus-copy-center')
@@ -345,6 +345,11 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .expect(201);
 
       const newShopToken = regRes.body.accessToken;
+      const newShopState = await request(app.getHttpServer())
+        .get('/shops/me')
+        .set('Authorization', `Bearer ${newShopToken}`)
+        .expect(200);
+      expect(newShopState.body.shop.acceptance_mode).toBe('auto');
       const subRes = await request(app.getHttpServer())
         .get('/subscriptions/me')
         .set('Authorization', `Bearer ${newShopToken}`)
