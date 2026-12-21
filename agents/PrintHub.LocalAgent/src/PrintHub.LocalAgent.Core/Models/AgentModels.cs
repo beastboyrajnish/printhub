@@ -155,3 +155,27 @@ public sealed class LocalQueuedJobRecord
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+public sealed class PendingOrderResponse
+{
+    [JsonPropertyName("order")]
+    public PendingOrderDto? Order { get; set; }
+}
+
+public sealed class PendingOrderDto
+{
+    [JsonPropertyName("orderId")]
+    public string OrderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("orderCode")]
+    public string OrderCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("customerLabel")]
+    public string CustomerLabel { get; set; } = string.Empty;
+
+    [JsonPropertyName("summary")]
+    public string Summary { get; set; } = string.Empty;
+
+    [JsonPropertyName("totalAmount")]
+    public decimal TotalAmount { get; set; }
+}

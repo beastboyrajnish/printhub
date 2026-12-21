@@ -757,7 +757,7 @@ export class OrdersService {
     shopId: string,
     orderId: string,
     actorId: string,
-    actorRole: 'shopkeeper' | 'staff',
+    actorRole: 'shopkeeper' | 'staff' | 'local_agent',
   ) {
     const res = await this.db.query<{
       id: string;
@@ -814,7 +814,7 @@ export class OrdersService {
     shopId: string,
     orderId: string,
     actorId: string,
-    actorRole: 'shopkeeper' | 'staff',
+    actorRole: 'shopkeeper' | 'staff' | 'local_agent',
     reason?: string,
   ) {
     const cleanReason = reason?.trim() || 'Rejected by shopkeeper';

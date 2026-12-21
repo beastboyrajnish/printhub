@@ -476,6 +476,47 @@ describe('Print Hub Complete End-to-End Workflows', () => {
 
       expect(ord.body.status).toBe('queued');
 
+      // Switch to manual mode briefly so Windows Local Agent desktop popup can Accept an incoming order
+      await request(app.getHttpServer())
+        .patch('/shops/me/profile')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ acceptanceMode: 'manual' })
+        .expect(200);
+
+      const agentManualOrd = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('document', samplePng, {
+          filename: 'agent-popup.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'Agent Popup Test',
+            templateType: 'normal',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            paymentMethod: 'upi',
+          }),
+        )
+        .expect(201);
+
+      const pendingPoll = await request(app.getHttpServer())
+        .get('/agent/orders/pending')
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .expect(200);
+      expect(pendingPoll.body.order.orderId).toBe(agentManualOrd.body.orderId);
+
+      const agentAcceptRes = await request(app.getHttpServer())
+        .post(`/agent/orders/${agentManualOrd.body.orderId}/accept`)
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .expect(201);
+      expect(agentAcceptRes.body.status).toBe('queued');
+
       // Pause Print Hub Printing -> Agent must NOT receive job while paused
       await request(app.getHttpServer())
         .post('/printers/controls')

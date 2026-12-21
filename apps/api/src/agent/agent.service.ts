@@ -11,6 +11,7 @@ import { DocumentsService } from '../documents/documents.service';
 import { FileCleanupService } from '../security/file-cleanup.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../security/audit.service';
+import { OrdersService } from '../orders/orders.service';
 
 export interface SyncedPrinterInput {
   externalPrinterId: string;
@@ -35,6 +36,7 @@ export class AgentService {
     private readonly cleanup: FileCleanupService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly orders: OrdersService,
   ) {}
 
   async createPairingCode(shopId: string, actorId: string, deviceName?: string) {
@@ -551,5 +553,61 @@ export class AgentService {
       resourceId: deviceId,
     });
     return { ok: true };
+  }
+
+  async getNextPendingOrderForDevice(shopId: string) {
+    const res = await this.db.query<{
+      id: string;
+      order_code: string;
+      customer_label: string;
+      total_amount: string;
+      created_at: string;
+      display_name: string | null;
+      copies: number | null;
+    }>(
+      `SELECT o.id, o.order_code, o.customer_label, o.total_amount, o.created_at,
+              oi.display_name, ps.copies
+       FROM orders o
+       LEFT JOIN order_items oi ON oi.order_id = o.id
+       LEFT JOIN print_settings ps ON ps.order_item_id = oi.id
+       WHERE o.shop_id = $1
+         AND o.status IN ('pending', 'payment_pending', 'awaiting_payment_verification')
+       ORDER BY o.created_at DESC
+       LIMIT 1`,
+      [shopId],
+    );
+
+    if (res.rowCount === 0) {
+      return { order: null };
+    }
+    const row = res.rows[0];
+    return {
+      order: {
+        orderId: row.id,
+        orderCode: row.order_code,
+        customerLabel: row.customer_label,
+        summary: `${row.display_name || 'Print Order'}${row.copies ? ` (${row.copies}x)` : ''} • ₹${Number(row.total_amount).toFixed(2)}`,
+        totalAmount: Number(row.total_amount),
+        createdAt: row.created_at,
+      },
+    };
+  }
+
+  async decidePendingOrderFromDevice(
+    shopId: string,
+    deviceId: string,
+    orderId: string,
+    decision: 'accept' | 'reject',
+  ) {
+    if (decision === 'accept') {
+      return this.orders.acceptOrder(shopId, orderId, deviceId, 'local_agent');
+    }
+    return this.orders.rejectOrder(
+      shopId,
+      orderId,
+      deviceId,
+      'local_agent',
+      'Rejected by shopkeeper',
+    );
   }
 }

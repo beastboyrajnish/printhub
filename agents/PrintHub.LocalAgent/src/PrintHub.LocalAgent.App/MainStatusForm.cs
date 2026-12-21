@@ -6,7 +6,9 @@ namespace PrintHub.LocalAgent.App;
 public sealed class MainStatusForm : Form
 {
     private readonly AgentConfig _config;
+    private readonly PrintHubApiClient _api;
     private readonly AgentWorker _worker;
+    private readonly OrderPopupForm _orderPopup;
     private readonly CancellationTokenSource _cts = new();
 
     private readonly Label _connectionLabel;
@@ -26,9 +28,12 @@ public sealed class MainStatusForm : Form
         StartPosition = FormStartPosition.CenterScreen;
 
         var queue = new LocalQueueStore(ConfigStorage.AppDataDir);
-        var api = new PrintHubApiClient(config);
+        _api = new PrintHubApiClient(config);
         var driver = new WindowsSpoolerPrinterDriver();
-        _worker = new AgentWorker(api, queue, driver);
+        _worker = new AgentWorker(_api, queue, driver);
+        _orderPopup = new OrderPopupForm(
+            orderId => _api.AcceptPendingOrderAsync(orderId, _cts.Token),
+            orderId => _api.RejectPendingOrderAsync(orderId, _cts.Token));
 
         _connectionLabel = new Label
         {
@@ -100,9 +105,14 @@ public sealed class MainStatusForm : Form
             if (_logsBox.Items.Count > 100) _logsBox.Items.RemoveAt(100);
         });
         _worker.OnStateChanged += () => BeginInvoke(RefreshUi);
+        _worker.OnPendingOrderChanged += order => BeginInvoke(() => _orderPopup.ShowOrder(order));
 
         Load += (_, _) => Task.Run(() => _worker.RunLoopAsync(_cts.Token));
-        FormClosing += (_, _) => _cts.Cancel();
+        FormClosing += (_, _) =>
+        {
+            _cts.Cancel();
+            if (!_orderPopup.IsDisposed) _orderPopup.Close();
+        };
     }
 
     private void RefreshUi()

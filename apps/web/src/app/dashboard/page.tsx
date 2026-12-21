@@ -106,10 +106,15 @@ export default function ShopkeeperDashboardPage() {
   });
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [notifPermission, setNotifPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >('unsupported');
   const [popupBusy, setPopupBusy] = useState(false);
   const [popupError, setPopupError] = useState<string | null>(null);
   const [actedOrderIds, setActedOrderIds] = useState<string[]>([]);
   const seenPendingIdsRef = useRef<Set<string>>(new Set());
+  const lastOsNotifiedOrderIdRef = useRef<string | null>(null);
+  const swRegRef = useRef<ServiceWorkerRegistration | null>(null);
   const soundEnabledRef = useRef(true);
 
   useEffect(() => {
@@ -174,23 +179,35 @@ export default function ShopkeeperDashboardPage() {
       loadAll(stored.accessToken, stored.user.role);
     }, 5000);
 
+    if (typeof Notification !== 'undefined') {
+      setNotifPermission(Notification.permission);
+    }
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'ORDER_ACTION_DONE' && event.data?.orderId) {
+        setActedOrderIds((prev) =>
+          prev.includes(event.data.orderId) ? prev : [...prev, event.data.orderId],
+        );
+        loadAll(stored.accessToken, stored.user.role);
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((reg) => {
+          swRegRef.current = reg;
+        })
+        .catch(() => null);
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
     const socket = io(`${API_URL}/realtime`, { transports: ['websocket'] });
     socket.on('connect', () => {
       socket.emit('join_shop', { token: stored.accessToken });
     });
 
-    const onNewOrder = (payload: {
-      notification?: { title: string; body: string };
-    }) => {
-      if (
-        payload?.notification &&
-        typeof Notification !== 'undefined' &&
-        Notification.permission === 'granted'
-      ) {
-        new Notification(payload.notification.title, {
-          body: payload.notification.body,
-        });
-      }
+    const onNewOrder = () => {
       loadAll(stored.accessToken, stored.user.role);
     };
 
@@ -205,10 +222,89 @@ export default function ShopkeeperDashboardPage() {
 
     return () => {
       clearInterval(pollTimer);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
       socket.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function requestWindowsNotifications() {
+    if (typeof Notification === 'undefined') return;
+    const perm = await Notification.requestPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      lastOsNotifiedOrderIdRef.current = null;
+    }
+  }
+
+  useEffect(() => {
+    if (!auth) return;
+    const pendingList = orders.filter((o) =>
+      ['pending', 'payment_pending', 'awaiting_payment_verification'].includes(
+        o.status,
+      ),
+    );
+    const activeOrder =
+      pendingList.find((o) => !actedOrderIds.includes(o.id)) || null;
+
+    if (!activeOrder) {
+      lastOsNotifiedOrderIdRef.current = null;
+      if (swRegRef.current) {
+        swRegRef.current
+          .getNotifications({ tag: 'printhub-pending-order' })
+          .then((list) => list.forEach((n) => n.close()))
+          .catch(() => null);
+      }
+      return;
+    }
+
+    if (
+      typeof Notification === 'undefined' ||
+      Notification.permission !== 'granted' ||
+      lastOsNotifiedOrderIdRef.current === activeOrder.id
+    ) {
+      return;
+    }
+
+    lastOsNotifiedOrderIdRef.current = activeOrder.id;
+    const summary = `${activeOrder.items?.[0]?.displayName || 'Print Order'} • ₹${Number(activeOrder.total_amount).toFixed(2)}`;
+    const resolvedApiUrl = API_URL.startsWith('http')
+      ? API_URL
+      : `${window.location.origin}${API_URL}`;
+
+    if (swRegRef.current?.showNotification) {
+      swRegRef.current
+        .showNotification(`ORDER ID: ${activeOrder.order_code}`, {
+          body: summary,
+          tag: 'printhub-pending-order',
+          renotify: true,
+          requireInteraction: true,
+          actions: [
+            { action: 'accept', title: 'Accept' },
+            { action: 'reject', title: 'Reject' },
+          ],
+          data: {
+            orderId: activeOrder.id,
+            orderCode: activeOrder.order_code,
+            apiBaseUrl: resolvedApiUrl,
+            token: auth.accessToken,
+          },
+        } as NotificationOptions)
+        .catch(() => {
+          new Notification(`ORDER ID: ${activeOrder.order_code}`, {
+            body: summary,
+            tag: 'printhub-pending-order',
+          });
+        });
+    } else {
+      new Notification(`ORDER ID: ${activeOrder.order_code}`, {
+        body: summary,
+        tag: 'printhub-pending-order',
+      });
+    }
+  }, [orders, actedOrderIds, auth]);
 
   async function handlePopupDecision(
     orderId: string,
@@ -499,6 +595,14 @@ export default function ShopkeeperDashboardPage() {
               >
                 <OctagonAlert className="h-3.5 w-3.5" /> Emergency Stop
               </button>
+              {notifPermission === 'default' && (
+                <button
+                  onClick={requestWindowsNotifications}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                >
+                  <Bell className="h-3.5 w-3.5" /> Enable Windows Popup Alerts
+                </button>
+              )}
               <button
                 onClick={() => {
                   setSoundEnabled((v) => !v);
@@ -506,7 +610,7 @@ export default function ShopkeeperDashboardPage() {
                     typeof Notification !== 'undefined' &&
                     Notification.permission === 'default'
                   ) {
-                    Notification.requestPermission();
+                    requestWindowsNotifications();
                   }
                 }}
                 title="Toggle sound & desktop notifications"
