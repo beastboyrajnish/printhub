@@ -26,7 +26,12 @@ export function PricingSettingsPanel({
       await apiFetch('/shops/me/pricing', {
         method: 'PUT',
         token,
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          double_sided_discount_per_page: 0,
+          additional_copy_discount_percent: 0,
+          bulk_rules: [],
+        }),
       });
       setMsg('Shop pricing updated. Customer QR page reflects changes immediately.');
       onSaved();
@@ -51,7 +56,7 @@ export function PricingSettingsPanel({
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-4">
         <div>
           <label className="block text-xs font-semibold text-slate-700">
             A4 Black &amp; White (₹/page)
@@ -84,17 +89,41 @@ export function PricingSettingsPanel({
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-700">
-            Double-sided Discount (₹/sheet)
+            Double-Side B&amp;W (₹/page)
           </label>
           <input
             type="number"
             step="0.25"
             min={0}
-            value={form.double_sided_discount_per_page}
+            value={form.double_sided_rates?.bw ?? form.rate_a4_bw}
             onChange={(e) =>
               setForm((f) => ({
                 ...f,
-                double_sided_discount_per_page: Number(e.target.value),
+                double_sided_rates: {
+                  bw: Number(e.target.value),
+                  color: f.double_sided_rates?.color ?? f.rate_a4_color,
+                },
+              }))
+            }
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-700">
+            Double-Side Colour (₹/page)
+          </label>
+          <input
+            type="number"
+            step="0.25"
+            min={0}
+            value={form.double_sided_rates?.color ?? form.rate_a4_color}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                double_sided_rates: {
+                  bw: f.double_sided_rates?.bw ?? f.rate_a4_bw,
+                  color: Number(e.target.value),
+                },
               }))
             }
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -102,46 +131,28 @@ export function PricingSettingsPanel({
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-3">
         <div>
           <label className="block text-xs font-semibold text-slate-700">
-            Aadhaar A4 Template (₹)
+            Card Print — Aadhaar / ID Card (₹)
           </label>
           <input
             type="number"
             step="1"
             min={0}
             value={form.template_rates.aadhaar ?? 20}
-            onChange={(e) =>
+            onChange={(e) => {
+              const rate = Number(e.target.value);
               setForm((f) => ({
                 ...f,
                 template_rates: {
                   ...f.template_rates,
-                  aadhaar: Number(e.target.value),
+                  aadhaar: rate,
+                  pan: 0,
+                  id_card: rate,
                 },
-              }))
-            }
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-700">
-            College / ID Card Template (₹)
-          </label>
-          <input
-            type="number"
-            step="1"
-            min={0}
-            value={form.template_rates.id_card ?? 25}
-            onChange={(e) =>
-              setForm((f) => ({
-                ...f,
-                template_rates: {
-                  ...f.template_rates,
-                  id_card: Number(e.target.value),
-                },
-              }))
-            }
+              }));
+            }}
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
@@ -193,26 +204,11 @@ export function PricingSettingsPanel({
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-700">
-            Extra Copy Discount (%)
-          </label>
-          <input
-            type="number"
-            step="1"
-            min={0}
-            max={90}
-            value={form.additional_copy_discount_percent}
-            onChange={(e) =>
-              setForm((f) => ({
-                ...f,
-                additional_copy_discount_percent: Number(e.target.value),
-              }))
-            }
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
       </div>
+
+      <p className="text-xs text-slate-500">
+        PAN Card prints use your normal A4 B&amp;W or Colour rate automatically.
+      </p>
 
       {msg && <p className="text-xs font-medium text-blue-700">{msg}</p>}
 
@@ -246,7 +242,7 @@ export function UpiAndProfilePanel({
     city: shop.city || '',
     contactPhone: shop.contact_phone || '',
     brandColor: shop.brand_color || '#2563EB',
-    acceptanceMode: shop.acceptance_mode || 'manual',
+    acceptanceMode: shop.acceptance_mode || 'auto',
     cashPolicy: shop.cash_policy || 'at_pickup',
     upiId: shop.upi_id || '',
   });
@@ -353,7 +349,7 @@ export function UpiAndProfilePanel({
               <p className="text-xs text-slate-500">No UPI QR uploaded yet.</p>
             )}
             <p className="mt-2 text-xs text-slate-600">
-              Note: Static UPI QR payments require manual verification in your UPI app.
+              Customers can scan this UPI QR directly on their order screen.
             </p>
           </div>
         </div>
@@ -434,10 +430,10 @@ export function UpiAndProfilePanel({
               }
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             >
-              <option value="manual">Manual Acceptance (Recommended)</option>
               <option value="auto">
-                Automatic (Verified / Cash-at-Pickup Only)
+                Automatic (Accept &amp; Queue Immediately)
               </option>
+              <option value="manual">Manual Acceptance</option>
             </select>
           </div>
         </div>

@@ -91,9 +91,39 @@ describe('Pricing Engine, Printer Capability Matching, Auto-Accept Gate & Admin 
     expect(res.lines[0].additionalCopyDiscount).toBe(10);
     expect(res.bulkDiscountTotal).toBe(9.5);
     expect(res.totalAmount).toBe(85.5);
+
+    // Double-sided per-page rate & PAN matching normal B&W/Colour rates
+    const noDiscountConfig: ShopPricingConfig = {
+      currency: 'INR',
+      rate_a4_bw: 2,
+      rate_a4_color: 10,
+      double_sided_rates: { bw: 1.5, color: 8 },
+      double_sided_discount_per_page: 0,
+      double_sided_multiplier: 1,
+      other_paper_rates: { A3: { bw: 5, color: 20 } },
+      template_rates: { normal: 0, aadhaar: 20, pan: 0, id_card: 20, passport_photo: 40 },
+      bulk_rules: [],
+      additional_copy_discount_percent: 0,
+      minimum_order_amount: 0,
+    };
+
+    const doubleBw = calculateOrderPricing(noDiscountConfig, [
+      { templateType: 'normal', pageCount: 4, copies: 1, paperSize: 'A4', colorMode: 'bw', duplex: 'double' },
+    ]);
+    expect(doubleBw.totalAmount).toBe(6);
+
+    const panBw = calculateOrderPricing(noDiscountConfig, [
+      { templateType: 'pan', pageCount: 1, copies: 1, paperSize: 'A4', colorMode: 'bw', duplex: 'single' },
+    ]);
+    expect(panBw.totalAmount).toBe(2);
+
+    const panColor = calculateOrderPricing(noDiscountConfig, [
+      { templateType: 'pan', pageCount: 1, copies: 1, paperSize: 'A4', colorMode: 'color', duplex: 'single' },
+    ]);
+    expect(panColor.totalAmount).toBe(10);
   });
 
-  it('auto-accept holds unverified UPI until manual verification, and holds jobs when no printer matches', async () => {
+  it('auto-accept queues orders immediately without payment verification, and holds jobs when no printer matches', async () => {
     // Update shop 2 pricing and enable auto-accept
     await request(app.getHttpServer())
       .put('/shops/me/pricing')
@@ -129,21 +159,8 @@ describe('Pricing Engine, Printer Capability Matching, Auto-Accept Gate & Admin 
       )
       .expect(201);
 
-    // Unverified UPI MUST NOT auto-accept
-    expect(ord.body.status).toBe('payment_pending');
-
-    await request(app.getHttpServer())
-      .post(`/payments/track/${ord.body.trackingToken}/report-upi`)
-      .send({ customerReference: 'UPIAUTO1' })
-      .expect(201);
-
-    // Manual verification triggers auto-accept -> queues job
-    const ver = await request(app.getHttpServer())
-      .post(`/payments/${ord.body.orderId}/verify`)
-      .set('Authorization', `Bearer ${shop2Token}`)
-      .send({ decision: 'verified' })
-      .expect(201);
-    expect(ver.body.autoAccepted).toBe(true);
+    // Auto-accept queues immediately without payment verification gate
+    expect(ord.body.status).toBe('queued');
 
     // Queue job should exist with printer_id = null because no online printer supports Legal + color
     const qRes = await request(app.getHttpServer())

@@ -4,13 +4,13 @@ namespace PrintHub.LocalAgent.Core.Models;
 
 public sealed class AgentConfig
 {
-    public string ApiBaseUrl { get; set; } = "http://localhost:4000";
+    public string ApiBaseUrl { get; set; } = "https://printhub-api-u122.onrender.com";
     public string? DeviceId { get; set; }
     public string? DeviceSecret { get; set; }
     public string? ShopId { get; set; }
     public string? ShopName { get; set; }
     public string DeviceName { get; set; } = Environment.MachineName;
-    public bool AutoStartWithWindows { get; set; }
+    public bool AutoStartWithWindows { get; set; } = true;
 }
 
 public sealed class PairRequest
@@ -154,4 +154,28 @@ public sealed class LocalQueuedJobRecord
     public int Attempts { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class PendingOrderResponse
+{
+    [JsonPropertyName("order")]
+    public PendingOrderDto? Order { get; set; }
+}
+
+public sealed class PendingOrderDto
+{
+    [JsonPropertyName("orderId")]
+    public string OrderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("orderCode")]
+    public string OrderCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("customerLabel")]
+    public string CustomerLabel { get; set; } = string.Empty;
+
+    [JsonPropertyName("summary")]
+    public string Summary { get; set; } = string.Empty;
+
+    [JsonPropertyName("totalAmount")]
+    public decimal TotalAmount { get; set; }
 }

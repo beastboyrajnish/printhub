@@ -121,14 +121,14 @@ export class OrdersController {
   rejectOrder(
     @CurrentUser() user: JwtUserPayload,
     @Param('id') orderId: string,
-    @Body() body: { reason: string },
+    @Body() body?: { reason?: string },
   ) {
     return this.orders.rejectOrder(
       user.shopId!,
       orderId,
       user.sub,
       user.role === 'staff' ? 'staff' : 'shopkeeper',
-      body.reason,
+      body?.reason,
     );
   }
 

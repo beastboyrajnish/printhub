@@ -148,8 +148,8 @@ describe('Print Hub Complete End-to-End Workflows', () => {
 
       expect(orderRes.body.trackingToken).toBeTruthy();
       expect(orderRes.body.priceBreakdown.platformFee).toBe(0);
-      // 1 color page (₹10) + aadhaar template surcharge (₹20) = ₹30
-      expect(orderRes.body.totalAmount).toBe(30);
+      // Flat card template rate (₹20), not adding A4 colour/B&W page price
+      expect(orderRes.body.totalAmount).toBe(20);
       expect(orderRes.body.paymentStatus).toBe('unpaid');
 
       // Customer tracks without login
@@ -160,28 +160,7 @@ describe('Print Hub Complete End-to-End Workflows', () => {
       expect(trackRes.body.privacy.isSensitiveAadhaar).toBe(true);
       expect(trackRes.body.privacy.allFilesDeleted).toBe(false);
 
-      // Customer reports UPI payment -> MUST stay 'reported' (never 'verified')
-      const reportRes = await request(app.getHttpServer())
-        .post(`/payments/track/${orderRes.body.trackingToken}/report-upi`)
-        .send({ customerReference: 'UTR123456789' })
-        .expect(201);
-      expect(reportRes.body.paymentStatus).toBe('reported');
-
-      // Shopkeeper CANNOT accept/print unverified prepaid UPI order
-      await request(app.getHttpServer())
-        .post(`/orders/${orderRes.body.orderId}/accept`)
-        .set('Authorization', `Bearer ${shop1Token}`)
-        .expect(400);
-
-      // Shopkeeper verifies UPI payment manually
-      const verifyRes = await request(app.getHttpServer())
-        .post(`/payments/${orderRes.body.orderId}/verify`)
-        .set('Authorization', `Bearer ${shop1Token}`)
-        .send({ decision: 'verified' })
-        .expect(201);
-      expect(verifyRes.body.paymentStatus).toBe('verified');
-
-      // Now shopkeeper can accept & queue the order
+      // Shopkeeper accepts & queues immediately without payment verification gate
       const acceptRes = await request(app.getHttpServer())
         .post(`/orders/${orderRes.body.orderId}/accept`)
         .set('Authorization', `Bearer ${shop1Token}`)
@@ -284,8 +263,44 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         )
         .expect(201);
 
-      // 1 color page (₹10) + id_card template surcharge (₹25) = ₹35
-      expect(idOrderRes.body.totalAmount).toBe(35);
+      // Flat card template rate = ₹20 (same for Aadhaar & College ID)
+      expect(idOrderRes.body.totalAmount).toBe(20);
+
+      // Single-side PAN Card centered on top of A4 sheet (uses normal B&W / Colour rate)
+      const panPrev = await request(app.getHttpServer())
+        .post('/documents/aadhaar-preview')
+        .attach('front', samplePng, {
+          filename: 'pan-card.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'options',
+          JSON.stringify({ layoutFormat: 'single_top', colorMode: 'color' }),
+        )
+        .expect(201);
+      expect(panPrev.body.previewDataUrl).toContain('data:image/png;base64,');
+
+      const panOrderRes = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('aadhaarFront', samplePng, {
+          filename: 'pan-card.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'PAN Single Card Test',
+            templateType: 'pan',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            aadhaarOptions: { layoutFormat: 'single_top', colorMode: 'bw' },
+            paymentMethod: 'cash',
+          }),
+        )
+        .expect(201);
+      expect(panOrderRes.body.totalAmount).toBe(2);
 
       const croppedDocRes = await request(app.getHttpServer())
         .post('/orders/shop/campus-copy-center')
@@ -330,6 +345,11 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .expect(201);
 
       const newShopToken = regRes.body.accessToken;
+      const newShopState = await request(app.getHttpServer())
+        .get('/shops/me')
+        .set('Authorization', `Bearer ${newShopToken}`)
+        .expect(200);
+      expect(newShopState.body.shop.acceptance_mode).toBe('auto');
       const subRes = await request(app.getHttpServer())
         .get('/subscriptions/me')
         .set('Authorization', `Bearer ${newShopToken}`)
@@ -377,20 +397,14 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .set('Authorization', `Bearer ${shop2Token}`)
         .expect(404);
 
-      // Report UPI then reject -> must produce refund_pending + instructions
-      await request(app.getHttpServer())
-        .post(`/payments/track/${ord.body.trackingToken}/report-upi`)
-        .send({ customerReference: 'UTR999' })
-        .expect(201);
-
+      // One-click reject (without requiring reason) rejects & does NOT queue for printing
       const rejRes = await request(app.getHttpServer())
         .post(`/orders/${ord.body.orderId}/reject`)
         .set('Authorization', `Bearer ${shop1Token}`)
-        .send({ reason: 'Shop closing early' })
+        .send({})
         .expect(201);
 
-      expect(rejRes.body.status).toBe('refund_pending');
-      expect(rejRes.body.refundInstructions).toContain('Manual refund required');
+      expect(rejRes.body.status).toBe('rejected');
     });
   });
 
@@ -466,6 +480,47 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .expect(201);
 
       expect(ord.body.status).toBe('queued');
+
+      // Switch to manual mode briefly so Windows Local Agent desktop popup can Accept an incoming order
+      await request(app.getHttpServer())
+        .patch('/shops/me/profile')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ acceptanceMode: 'manual' })
+        .expect(200);
+
+      const agentManualOrd = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('document', samplePng, {
+          filename: 'agent-popup.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'Agent Popup Test',
+            templateType: 'normal',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            paymentMethod: 'upi',
+          }),
+        )
+        .expect(201);
+
+      const pendingPoll = await request(app.getHttpServer())
+        .get('/agent/orders/pending')
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .expect(200);
+      expect(pendingPoll.body.order.orderId).toBe(agentManualOrd.body.orderId);
+
+      const agentAcceptRes = await request(app.getHttpServer())
+        .post(`/agent/orders/${agentManualOrd.body.orderId}/accept`)
+        .set('x-device-id', deviceId)
+        .set('x-device-secret', deviceSecret)
+        .expect(201);
+      expect(agentAcceptRes.body.status).toBe('queued');
 
       // Pause Print Hub Printing -> Agent must NOT receive job while paused
       await request(app.getHttpServer())

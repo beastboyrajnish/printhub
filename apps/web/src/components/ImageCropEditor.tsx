@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw, Eye } from 'lucide-react';
+import { loadRotatedImageCanvas } from '@/lib/canvasImage';
 
 export interface CropRect {
   x: number;
@@ -65,41 +66,9 @@ export function ImageCropEditor({
 
   // Render rotated image to an offscreen canvas so crop ratios map 1:1 with server sharp()
   useEffect(() => {
-    let cancelled = false;
-    const objUrl = URL.createObjectURL(file);
-    const img = new Image();
-
-    img.onload = () => {
-      if (cancelled) return;
-      const deg = ((rotate % 360) + 360) % 360;
-      const swap = deg === 90 || deg === 270;
-      const maxDim = 900;
-      const rawW = swap ? img.height : img.width;
-      const rawH = swap ? img.width : img.height;
-      const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
-      const canvasW = Math.max(1, Math.round(rawW * scale));
-      const canvasH = Math.max(1, Math.round(rawH * scale));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = canvasW;
-      canvas.height = canvasH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      ctx.translate(canvasW / 2, canvasH / 2);
-      ctx.rotate((deg * Math.PI) / 180);
-      const drawW = img.width * scale;
-      const drawH = img.height * scale;
-      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-
+    return loadRotatedImageCanvas(file, rotate, (canvas) => {
       setRotatedUrl(canvas.toDataURL('image/jpeg', 0.9));
-    };
-
-    img.src = objUrl;
-    return () => {
-      cancelled = true;
-      URL.revokeObjectURL(objUrl);
-    };
+    });
   }, [file, rotate]);
 
   // Generate cropped output preview whenever user toggles Preview Cropped

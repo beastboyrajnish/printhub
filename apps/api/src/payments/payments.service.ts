@@ -103,37 +103,20 @@ export class PaymentsService {
       await client.query(
         `UPDATE orders
          SET payment_status = 'reported',
-             status = CASE WHEN status IN ('pending', 'payment_pending') THEN 'awaiting_payment_verification' ELSE status END,
              updated_at = NOW()
          WHERE id = $1`,
         [order.id],
       );
     });
 
-    await this.notifications.notifyShop({
-      shopId: order.shop_id,
-      orderId: order.id,
-      severity: 'info',
-      title: `UPI Payment Reported — ${order.order_code}`,
-      body: `Customer reported ₹${Number(order.total_amount).toFixed(2)} UPI payment${cleanRef ? ` (Ref: ${cleanRef})` : ''}. Verify in your UPI app before printing.`,
-      event: 'payment.reported',
-      payload: {
-        orderId: order.id,
-        orderCode: order.order_code,
-        amount: Number(order.total_amount),
-        customerReference: cleanRef,
-      },
-    });
-
     await this.notifications.notifyOrder({
       shopId: order.shop_id,
       orderId: order.id,
       orderCode: order.order_code,
-      title: 'Payment Reported',
-      body: 'Awaiting manual verification by the shopkeeper.',
+      title: 'Payment Recorded',
+      body: 'UPI payment reference saved.',
       event: 'order.updated',
       payload: {
-        status: 'awaiting_payment_verification',
         paymentStatus: 'reported',
       },
     });

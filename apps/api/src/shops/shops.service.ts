@@ -139,19 +139,33 @@ export class ShopsService {
   }
 
   formatPricingRow(row: Record<string, unknown>): ShopPricingConfig {
-    return {
-      currency: String(row.currency ?? 'INR'),
-      rate_a4_bw: Number(row.rate_a4_bw),
-      rate_a4_color: Number(row.rate_a4_color),
-      double_sided_discount_per_page: Number(row.double_sided_discount_per_page),
-      double_sided_multiplier: Number(row.double_sided_multiplier ?? 1),
-      other_paper_rates: (row.other_paper_rates as ShopPricingConfig['other_paper_rates']) || {},
-      template_rates: (row.template_rates as ShopPricingConfig['template_rates']) || {
+    const rawOther =
+      (row.other_paper_rates as Record<string, { bw: number; color: number }>) || {};
+    const { A4_DOUBLE: doubleA4, ...paperRates } = rawOther;
+    const rateA4Bw = Number(row.rate_a4_bw);
+    const rateA4Color = Number(row.rate_a4_color);
+    const rawTemplates =
+      (row.template_rates as ShopPricingConfig['template_rates']) || {
         normal: 0,
         aadhaar: 20,
-        pan: 20,
+        pan: 0,
         id_card: 25,
         passport_photo: 40,
+      };
+    return {
+      currency: String(row.currency ?? 'INR'),
+      rate_a4_bw: rateA4Bw,
+      rate_a4_color: rateA4Color,
+      double_sided_rates: {
+        bw: Number(doubleA4?.bw ?? rateA4Bw),
+        color: Number(doubleA4?.color ?? rateA4Color),
+      },
+      double_sided_discount_per_page: Number(row.double_sided_discount_per_page ?? 0),
+      double_sided_multiplier: Number(row.double_sided_multiplier ?? 1),
+      other_paper_rates: paperRates,
+      template_rates: {
+        ...rawTemplates,
+        pan: 0,
       },
       bulk_rules: (row.bulk_rules as ShopPricingConfig['bulk_rules']) || [],
       additional_copy_discount_percent: Number(
@@ -396,23 +410,45 @@ export class ShopsService {
       throw new NotFoundException('Pricing config not found.');
     }
     const existing = this.formatPricingRow(current.rows[0]);
+    const doubleSidedRates = {
+      bw: Number(dto.double_sided_rates?.bw ?? existing.double_sided_rates?.bw ?? existing.rate_a4_bw),
+      color: Number(
+        dto.double_sided_rates?.color ??
+          existing.double_sided_rates?.color ??
+          existing.rate_a4_color,
+      ),
+    };
+    const nextOtherPaperRates = {
+      ...(dto.other_paper_rates ?? existing.other_paper_rates),
+      A4_DOUBLE: doubleSidedRates,
+    };
+    const nextTemplates = {
+      ...(dto.template_rates ?? existing.template_rates),
+      pan: 0,
+    };
     const merged: ShopPricingConfig = {
       currency: dto.currency || existing.currency,
       rate_a4_bw: dto.rate_a4_bw ?? existing.rate_a4_bw,
       rate_a4_color: dto.rate_a4_color ?? existing.rate_a4_color,
+      double_sided_rates: doubleSidedRates,
       double_sided_discount_per_page:
         dto.double_sided_discount_per_page ?? existing.double_sided_discount_per_page,
       double_sided_multiplier:
         dto.double_sided_multiplier ?? existing.double_sided_multiplier,
-      other_paper_rates: dto.other_paper_rates ?? existing.other_paper_rates,
-      template_rates: dto.template_rates ?? existing.template_rates,
+      other_paper_rates: nextOtherPaperRates,
+      template_rates: nextTemplates,
       bulk_rules: dto.bulk_rules ?? existing.bulk_rules,
       additional_copy_discount_percent:
         dto.additional_copy_discount_percent ?? existing.additional_copy_discount_percent,
       minimum_order_amount: dto.minimum_order_amount ?? existing.minimum_order_amount,
     };
 
-    if (merged.rate_a4_bw < 0 || merged.rate_a4_color < 0) {
+    if (
+      merged.rate_a4_bw < 0 ||
+      merged.rate_a4_color < 0 ||
+      doubleSidedRates.bw < 0 ||
+      doubleSidedRates.color < 0
+    ) {
       throw new BadRequestException('Rates cannot be negative.');
     }
 

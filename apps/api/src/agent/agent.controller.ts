@@ -92,6 +92,45 @@ export class AgentController {
     return this.agent.claimNextJob(dev.id, dev.shop_id);
   }
 
+  @Get('orders/pending')
+  async getNextPendingOrder(
+    @Headers('x-device-id') deviceId: string,
+    @Headers('x-device-secret') deviceSecret: string,
+  ) {
+    const dev = await this.agent.authenticateDevice(deviceId, deviceSecret);
+    return this.agent.getNextPendingOrderForDevice(dev.shop_id);
+  }
+
+  @Post('orders/:orderId/accept')
+  async acceptOrderFromAgent(
+    @Headers('x-device-id') deviceId: string,
+    @Headers('x-device-secret') deviceSecret: string,
+    @Param('orderId') orderId: string,
+  ) {
+    const dev = await this.agent.authenticateDevice(deviceId, deviceSecret);
+    return this.agent.decidePendingOrderFromDevice(
+      dev.shop_id,
+      dev.id,
+      orderId,
+      'accept',
+    );
+  }
+
+  @Post('orders/:orderId/reject')
+  async rejectOrderFromAgent(
+    @Headers('x-device-id') deviceId: string,
+    @Headers('x-device-secret') deviceSecret: string,
+    @Param('orderId') orderId: string,
+  ) {
+    const dev = await this.agent.authenticateDevice(deviceId, deviceSecret);
+    return this.agent.decidePendingOrderFromDevice(
+      dev.shop_id,
+      dev.id,
+      orderId,
+      'reject',
+    );
+  }
+
   @Post('jobs/:jobId/status')
   async reportStatus(
     @Headers('x-device-id') deviceId: string,

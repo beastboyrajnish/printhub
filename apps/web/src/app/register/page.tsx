@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CheckCircle2, Store, ArrowRight } from 'lucide-react';
@@ -11,17 +11,19 @@ export default function RegisterShopPage() {
   const router = useRouter();
   const [form, setForm] = useState({
     shopName: '',
-    slug: '',
     address: '',
     city: '',
     contactPhone: '',
     fullName: '',
     email: '',
     password: '',
-    upiId: '',
   });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    apiFetch('/health').catch(() => null);
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -75,7 +77,7 @@ export default function RegisterShopPage() {
                 'Unique shop QR code & customer web link',
                 'Aadhaar A4 front/back preset & document editor',
                 'Custom pricing rules for B&W, colour & templates',
-                'Static UPI QR upload & manual verification workflow',
+                'Instant top-right Accept/Reject order alerts',
                 'Windows Local Agent + manual print fallback',
               ].map((feat) => (
                 <li key={feat} className="flex items-start gap-2">
@@ -95,36 +97,20 @@ export default function RegisterShopPage() {
               Register Your Print Shop
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Shop Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.shopName}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, shopName: e.target.value }))
-                  }
-                  placeholder="Campus Copy Center"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Custom QR URL Slug (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={form.slug}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, slug: e.target.value }))
-                  }
-                  placeholder="campus-copy-center"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Shop Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={form.shopName}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, shopName: e.target.value }))
+                }
+                placeholder="Campus Copy Center"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
@@ -224,21 +210,6 @@ export default function RegisterShopPage() {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Shop UPI ID (Optional — you can upload UPI QR image right after login)
-              </label>
-              <input
-                type="text"
-                value={form.upiId}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, upiId: e.target.value }))
-                }
-                placeholder="yourshop@upi"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
             </div>
 
             {error && (

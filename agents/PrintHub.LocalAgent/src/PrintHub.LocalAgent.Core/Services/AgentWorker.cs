@@ -16,6 +16,7 @@ public sealed class AgentWorker
 
     public event Action<string>? OnLog;
     public event Action? OnStateChanged;
+    public event Action<PendingOrderDto?>? OnPendingOrderChanged;
 
     public AgentWorker(PrintHubApiClient api, LocalQueueStore queue, IPrinterDriver driver)
     {
@@ -43,6 +44,9 @@ public sealed class AgentWorker
                     await _api.SyncPrintersAsync(printers, ct);
                     lastSync = DateTimeOffset.UtcNow;
                 }
+
+                var pendingOrder = await _api.GetNextPendingOrderAsync(ct);
+                OnPendingOrderChanged?.Invoke(pendingOrder.Order);
 
                 // First flush any locally queued jobs waiting for report or print
                 await ProcessLocalQueueAsync(ct);

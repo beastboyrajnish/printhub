@@ -15,7 +15,7 @@ public sealed class PrintHubApiClient
         _http = new HttpClient
         {
             BaseAddress = new Uri(config.ApiBaseUrl.TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromSeconds(60)
         };
     }
 
@@ -101,6 +101,37 @@ public sealed class PrintHubApiClient
                 spoolerJobId,
                 errorMessage
             })
+        };
+        ApplyDeviceHeaders(req);
+        var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+    }
+
+    public async Task<PendingOrderResponse> GetNextPendingOrderAsync(CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, "agent/orders/pending");
+        ApplyDeviceHeaders(req);
+        var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        return (await resp.Content.ReadFromJsonAsync<PendingOrderResponse>(cancellationToken: ct))!;
+    }
+
+    public async Task AcceptPendingOrderAsync(string orderId, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"agent/orders/{orderId}/accept")
+        {
+            Content = JsonContent.Create(new { })
+        };
+        ApplyDeviceHeaders(req);
+        var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+    }
+
+    public async Task RejectPendingOrderAsync(string orderId, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"agent/orders/{orderId}/reject")
+        {
+            Content = JsonContent.Create(new { })
         };
         ApplyDeviceHeaders(req);
         var resp = await _http.SendAsync(req, ct);
