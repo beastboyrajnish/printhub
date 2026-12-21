@@ -114,14 +114,18 @@ export class OrdersService {
     const pricingConfig = this.shops.formatPricingRow(pricingRes.rows[0]);
 
     const templateType: TemplateType = payload.templateType || 'normal';
+    const isCardTemplate =
+      templateType === 'aadhaar' ||
+      templateType === 'id_card' ||
+      templateType === 'pan';
     const isDualSideCard =
       templateType === 'aadhaar' || templateType === 'id_card';
     const copies = Math.max(1, Math.min(500, Number(payload.copies || 1)));
-    const paperSize: PaperSize = isDualSideCard
+    const paperSize: PaperSize = isCardTemplate
       ? 'A4'
       : payload.paperSize || 'A4';
     const colorMode: ColorMode = payload.colorMode || 'bw';
-    const duplex: DuplexMode = isDualSideCard
+    const duplex: DuplexMode = isCardTemplate
       ? 'single'
       : payload.duplex || 'single';
 
@@ -137,12 +141,14 @@ export class OrdersService {
       isSensitiveAadhaar: boolean;
     }> = [];
 
-    if (isDualSideCard) {
+    if (isCardTemplate) {
       const front = files.aadhaarFront?.[0];
       const back = files.aadhaarBack?.[0];
-      if (!front || !back) {
+      if (!front || (isDualSideCard && !back)) {
         throw new BadRequestException(
-          `${templateType === 'aadhaar' ? 'Aadhaar' : 'ID Card'} preset requires both Front and Back images.`,
+          templateType === 'pan'
+            ? 'PAN Card preset requires the PAN card image.'
+            : `${templateType === 'aadhaar' ? 'Aadhaar' : 'ID Card'} preset requires both Front and Back images.`,
         );
       }
       const frontMeta = await this.documents.inspectUploadedFile(
@@ -150,18 +156,26 @@ export class OrdersService {
         front.mimetype,
         front.originalname,
       );
-      const backMeta = await this.documents.inspectUploadedFile(
-        back.buffer,
-        back.mimetype,
-        back.originalname,
-      );
+      const backMeta =
+        isDualSideCard && back
+          ? await this.documents.inspectUploadedFile(
+              back.buffer,
+              back.mimetype,
+              back.originalname,
+            )
+          : null;
+
       const built = await this.documents.buildAadhaarA4PrintReadyPdf({
         frontBuffer: front.buffer,
         frontMime: frontMeta.mimeType,
-        backBuffer: back.buffer,
-        backMime: backMeta.mimeType,
+        backBuffer: back?.buffer,
+        backMime: backMeta?.mimeType,
         options: {
           ...payload.aadhaarOptions,
+          layoutFormat:
+            templateType === 'pan'
+              ? 'single_top'
+              : payload.aadhaarOptions?.layoutFormat || 'side_by_side',
           aadhaarMasked:
             templateType === 'aadhaar' &&
             Boolean(payload.aadhaarOptions?.aadhaarMasked),
@@ -174,25 +188,31 @@ export class OrdersService {
       displayName =
         templateType === 'aadhaar'
           ? 'Aadhaar Card (A4 Front & Back)'
-          : 'College / Office ID Card (A4 Front & Back)';
-      storedSourceFiles.push(
-        {
-          role: 'aadhaar_front',
-          buffer: front.buffer,
-          mimeType: frontMeta.mimeType,
-          originalName:
-            templateType === 'aadhaar' ? 'aadhaar-front' : 'id-card-front',
-          isSensitiveAadhaar: templateType === 'aadhaar',
-        },
-        {
+          : templateType === 'pan'
+            ? 'PAN Card (A4 Print)'
+            : 'College / Office ID Card (A4 Front & Back)';
+      storedSourceFiles.push({
+        role: 'aadhaar_front',
+        buffer: front.buffer,
+        mimeType: frontMeta.mimeType,
+        originalName:
+          templateType === 'aadhaar'
+            ? 'aadhaar-front'
+            : templateType === 'pan'
+              ? 'pan-card'
+              : 'id-card-front',
+        isSensitiveAadhaar: templateType === 'aadhaar',
+      });
+      if (isDualSideCard && back && backMeta) {
+        storedSourceFiles.push({
           role: 'aadhaar_back',
           buffer: back.buffer,
           mimeType: backMeta.mimeType,
           originalName:
             templateType === 'aadhaar' ? 'aadhaar-back' : 'id-card-back',
           isSensitiveAadhaar: templateType === 'aadhaar',
-        },
-      );
+        });
+      }
     } else {
       const doc = files.document?.[0];
       if (!doc) {

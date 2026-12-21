@@ -102,46 +102,28 @@ export function PricingSettingsPanel({
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-4">
         <div>
           <label className="block text-xs font-semibold text-slate-700">
-            Aadhaar A4 Template (₹)
+            Card Print — Aadhaar / PAN / ID (₹)
           </label>
           <input
             type="number"
             step="1"
             min={0}
             value={form.template_rates.aadhaar ?? 20}
-            onChange={(e) =>
+            onChange={(e) => {
+              const rate = Number(e.target.value);
               setForm((f) => ({
                 ...f,
                 template_rates: {
                   ...f.template_rates,
-                  aadhaar: Number(e.target.value),
+                  aadhaar: rate,
+                  pan: rate,
+                  id_card: rate,
                 },
-              }))
-            }
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-700">
-            College / ID Card Template (₹)
-          </label>
-          <input
-            type="number"
-            step="1"
-            min={0}
-            value={form.template_rates.id_card ?? 25}
-            onChange={(e) =>
-              setForm((f) => ({
-                ...f,
-                template_rates: {
-                  ...f.template_rates,
-                  id_card: Number(e.target.value),
-                },
-              }))
-            }
+              }));
+            }}
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </div>

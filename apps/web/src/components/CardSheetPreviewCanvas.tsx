@@ -30,7 +30,7 @@ export function CardSheetPreviewCanvas({
   aadhaarMasked,
 }: {
   frontFile: File;
-  backFile: File;
+  backFile?: File | null;
   frontRotate: number;
   backRotate: number;
   frontCrop: CropRectNormalized;
@@ -52,12 +52,17 @@ export function CardSheetPreviewCanvas({
   }, [frontFile, frontRotate]);
 
   useEffect(() => {
+    if (!backFile || layoutFormat === 'single_top') {
+      setBackBuf(null);
+      return;
+    }
     return loadRotatedImageCanvas(backFile, backRotate, setBackBuf);
-  }, [backFile, backRotate]);
+  }, [backFile, backRotate, layoutFormat]);
 
   useEffect(() => {
     const out = canvasRef.current;
-    if (!out || !frontBuf || !backBuf) return;
+    const isSingle = layoutFormat === 'single_top';
+    if (!out || !frontBuf || (!isSingle && !backBuf)) return;
     const ctx = out.getContext('2d');
     if (!ctx) return;
 
@@ -72,10 +77,14 @@ export function CardSheetPreviewCanvas({
     const fsw = Math.max(10, Math.min(frontBuf.width - fsx, frontCrop.width * frontBuf.width));
     const fsh = Math.max(10, Math.min(frontBuf.height - fsy, frontCrop.height * frontBuf.height));
 
-    const bsx = Math.max(0, Math.min(0.95, backCrop.x)) * backBuf.width;
-    const bsy = Math.max(0, Math.min(0.95, backCrop.y)) * backBuf.height;
-    const bsw = Math.max(10, Math.min(backBuf.width - bsx, backCrop.width * backBuf.width));
-    const bsh = Math.max(10, Math.min(backBuf.height - bsy, backCrop.height * backBuf.height));
+    const bsx = backBuf ? Math.max(0, Math.min(0.95, backCrop.x)) * backBuf.width : 0;
+    const bsy = backBuf ? Math.max(0, Math.min(0.95, backCrop.y)) * backBuf.height : 0;
+    const bsw = backBuf
+      ? Math.max(10, Math.min(backBuf.width - bsx, backCrop.width * backBuf.width))
+      : 1;
+    const bsh = backBuf
+      ? Math.max(10, Math.min(backBuf.height - bsy, backCrop.height * backBuf.height))
+      : 1;
 
     const placement = computeCardSheetPlacement({
       a4W,
@@ -98,7 +107,7 @@ export function CardSheetPreviewCanvas({
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, a4W, a4H);
 
-    // Draw cropped Front & Back cards proportionally
+    // Draw cropped Front & (when present) Back card proportionally
     ctx.drawImage(
       frontBuf,
       fsx,
@@ -110,17 +119,19 @@ export function CardSheetPreviewCanvas({
       placement.fw,
       placement.fh,
     );
-    ctx.drawImage(
-      backBuf,
-      bsx,
-      bsy,
-      bsw,
-      bsh,
-      placement.bx,
-      placement.by,
-      placement.bw,
-      placement.bh,
-    );
+    if (backBuf && placement.bw > 0 && placement.bh > 0) {
+      ctx.drawImage(
+        backBuf,
+        bsx,
+        bsy,
+        bsw,
+        bsh,
+        placement.bx,
+        placement.by,
+        placement.bw,
+        placement.bh,
+      );
+    }
 
     // Draw Aadhaar mask preview overlay when enabled
     if (aadhaarMasked) {
@@ -138,7 +149,9 @@ export function CardSheetPreviewCanvas({
         ctx.fillText('XXXX XXXX', rx + rw / 2, ry + rh / 2);
       };
       drawMask(placement.fx, placement.fy, placement.fw, placement.fh);
-      drawMask(placement.bx, placement.by, placement.bw, placement.bh);
+      if (backBuf && placement.bw > 0 && placement.bh > 0) {
+        drawMask(placement.bx, placement.by, placement.bw, placement.bh);
+      }
     }
 
     // Draw subtle cut borders
@@ -151,12 +164,14 @@ export function CardSheetPreviewCanvas({
       placement.fw + 6,
       placement.fh + 6,
     );
-    ctx.strokeRect(
-      placement.bx - 3,
-      placement.by - 3,
-      placement.bw + 6,
-      placement.bh + 6,
-    );
+    if (backBuf && placement.bw > 0 && placement.bh > 0) {
+      ctx.strokeRect(
+        placement.bx - 3,
+        placement.by - 3,
+        placement.bw + 6,
+        placement.bh + 6,
+      );
+    }
 
     // Draw dashed fold / cut guides
     ctx.setLineDash([6, 6]);
@@ -182,7 +197,7 @@ export function CardSheetPreviewCanvas({
     aadhaarMasked,
   ]);
 
-  if (!frontBuf || !backBuf) {
+  if (!frontBuf || (layoutFormat !== 'single_top' && !backBuf)) {
     return (
       <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
         Loading A4 live preview...

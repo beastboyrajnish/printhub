@@ -148,8 +148,8 @@ describe('Print Hub Complete End-to-End Workflows', () => {
 
       expect(orderRes.body.trackingToken).toBeTruthy();
       expect(orderRes.body.priceBreakdown.platformFee).toBe(0);
-      // 1 color page (₹10) + aadhaar template surcharge (₹20) = ₹30
-      expect(orderRes.body.totalAmount).toBe(30);
+      // Flat card template rate (₹20), not adding A4 colour/B&W page price
+      expect(orderRes.body.totalAmount).toBe(20);
       expect(orderRes.body.paymentStatus).toBe('unpaid');
 
       // Customer tracks without login
@@ -284,8 +284,44 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         )
         .expect(201);
 
-      // 1 color page (₹10) + id_card template surcharge (₹25) = ₹35
-      expect(idOrderRes.body.totalAmount).toBe(35);
+      // Flat card template rate = ₹20 (same for Aadhaar, PAN, College ID, regardless of B&W/Colour)
+      expect(idOrderRes.body.totalAmount).toBe(20);
+
+      // Single-side PAN Card centered on top of A4 sheet (also flat ₹20)
+      const panPrev = await request(app.getHttpServer())
+        .post('/documents/aadhaar-preview')
+        .attach('front', samplePng, {
+          filename: 'pan-card.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'options',
+          JSON.stringify({ layoutFormat: 'single_top', colorMode: 'color' }),
+        )
+        .expect(201);
+      expect(panPrev.body.previewDataUrl).toContain('data:image/png;base64,');
+
+      const panOrderRes = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('aadhaarFront', samplePng, {
+          filename: 'pan-card.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'PAN Single Card Test',
+            templateType: 'pan',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            aadhaarOptions: { layoutFormat: 'single_top', colorMode: 'bw' },
+            paymentMethod: 'cash',
+          }),
+        )
+        .expect(201);
+      expect(panOrderRes.body.totalAmount).toBe(20);
 
       const croppedDocRes = await request(app.getHttpServer())
         .post('/orders/shop/campus-copy-center')

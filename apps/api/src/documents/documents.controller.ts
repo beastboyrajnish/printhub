@@ -54,11 +54,23 @@ export class DocumentsController {
     files: { front?: Express.Multer.File[]; back?: Express.Multer.File[] },
     @Body('options') optionsRaw?: string,
   ) {
+    let options: AadhaarLayoutOptions | undefined;
+    if (optionsRaw) {
+      try {
+        options = JSON.parse(optionsRaw) as AadhaarLayoutOptions;
+      } catch {
+        throw new BadRequestException('Invalid card layout options JSON.');
+      }
+    }
+
     const front = files?.front?.[0];
     const back = files?.back?.[0];
-    if (!front || !back) {
+    const isSingleCard = options?.layoutFormat === 'single_top';
+    if (!front || (!isSingleCard && !back)) {
       throw new BadRequestException(
-        'Both Aadhaar front and back files are required.',
+        isSingleCard
+          ? 'Card image is required.'
+          : 'Both front and back images are required.',
       );
     }
 
@@ -67,26 +79,19 @@ export class DocumentsController {
       front.mimetype,
       front.originalname,
     );
-    await this.documents.inspectUploadedFile(
-      back.buffer,
-      back.mimetype,
-      back.originalname,
-    );
-
-    let options: AadhaarLayoutOptions | undefined;
-    if (optionsRaw) {
-      try {
-        options = JSON.parse(optionsRaw) as AadhaarLayoutOptions;
-      } catch {
-        throw new BadRequestException('Invalid Aadhaar layout options JSON.');
-      }
+    if (back) {
+      await this.documents.inspectUploadedFile(
+        back.buffer,
+        back.mimetype,
+        back.originalname,
+      );
     }
 
     return this.documents.buildAadhaarA4PreviewSvg({
       frontBuffer: front.buffer,
       frontMime: front.mimetype,
-      backBuffer: back.buffer,
-      backMime: back.mimetype,
+      backBuffer: back?.buffer,
+      backMime: back?.mimetype,
       options,
     });
   }

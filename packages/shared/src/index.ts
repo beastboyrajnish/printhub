@@ -56,7 +56,7 @@ export type TemplateType =
   | 'id_card'
   | 'passport_photo';
 
-export type CardLayoutFormat = 'side_by_side' | 'top_bottom';
+export type CardLayoutFormat = 'side_by_side' | 'top_bottom' | 'single_top';
 
 export interface CropRectNormalized {
   x: number;
@@ -117,6 +117,40 @@ export function computeCardSheetPlacement(params: {
   const safeFH = Math.max(1, frontH);
   const safeBW = Math.max(1, backW);
   const safeBH = Math.max(1, backH);
+
+  if (layoutFormat === 'single_top') {
+    const maxCardW = 300;
+    const maxCardH = 210;
+    const frontScale = Math.min(maxCardW / safeFW, maxCardH / safeFH);
+    const fw = safeFW * frontScale;
+    const fh = safeFH * frontScale;
+
+    const frontOffsetX = clamp(opts.front?.offsetX ?? 0, -0.18, 0.18) * a4W;
+    const frontOffsetY = clamp(opts.front?.offsetY ?? 0, -0.12, 0.12) * a4H;
+
+    const fx = clamp((a4W - fw) / 2 + frontOffsetX, 24, a4W - fw - 24);
+    const slotCenterFromTop = 175;
+    const fy = yTopDown
+      ? clamp(slotCenterFromTop - fh / 2 - frontOffsetY, 32, a4H - fh - 32)
+      : clamp(a4H - slotCenterFromTop - fh / 2 + frontOffsetY, 32, a4H - fh - 32);
+
+    const cutLineY = yTopDown
+      ? Math.min(a4H - 40, fy + fh + 28)
+      : Math.max(40, fy - 28);
+
+    return {
+      layoutFormat,
+      fx,
+      fy,
+      fw,
+      fh,
+      bx: 0,
+      by: 0,
+      bw: 0,
+      bh: 0,
+      guideLines: [{ x1: 24, y1: cutLineY, x2: a4W - 24, y2: cutLineY }],
+    };
+  }
 
   if (layoutFormat === 'side_by_side') {
     const maxCardW = 256;
@@ -343,43 +377,57 @@ export function calculateOrderPricing(
     const totalImpressions = effectivePages * copies;
     totalAllImpressions += totalImpressions;
 
-    let unitPageRate =
-      item.colorMode === 'color'
-        ? Number(pricing.rate_a4_color)
-        : Number(pricing.rate_a4_bw);
+    const isFlatCardTemplate =
+      item.templateType === 'aadhaar' ||
+      item.templateType === 'pan' ||
+      item.templateType === 'id_card';
 
-    if (item.paperSize !== 'A4' && pricing.other_paper_rates[item.paperSize]) {
-      const customPaper = pricing.other_paper_rates[item.paperSize];
+    let unitPageRate = 0;
+    let basePrintCost = 0;
+    let templateSurcharge = 0;
+    let duplexDiscount = 0;
+    let additionalCopyDiscount = 0;
+
+    if (isFlatCardTemplate) {
+      // Aadhaar, PAN, and College ID share the same flat template rate per copy
+      // without adding A4 B&W or Colour page charges on top.
+      const sharedCardRate = Number(pricing.template_rates?.aadhaar ?? 0);
+      templateSurcharge = roundCurrency(sharedCardRate * copies);
+    } else {
       unitPageRate =
         item.colorMode === 'color'
-          ? Number(customPaper.color)
-          : Number(customPaper.bw);
-    }
+          ? Number(pricing.rate_a4_color)
+          : Number(pricing.rate_a4_bw);
 
-    const basePrintCost = roundCurrency(
-      totalImpressions * unitPageRate * Number(pricing.double_sided_multiplier ?? 1),
-    );
+      if (item.paperSize !== 'A4' && pricing.other_paper_rates[item.paperSize]) {
+        const customPaper = pricing.other_paper_rates[item.paperSize];
+        unitPageRate =
+          item.colorMode === 'color'
+            ? Number(customPaper.color)
+            : Number(customPaper.bw);
+      }
 
-    const templateRate = Number(pricing.template_rates?.[item.templateType] ?? 0);
-    const templateSurcharge = roundCurrency(
-      item.templateType === 'normal' ? templateRate : templateRate * copies,
-    );
-
-    let duplexDiscount = 0;
-    if (item.duplex === 'double' && effectivePages >= 2) {
-      const sheetPairs = Math.floor(effectivePages / 2) * copies;
-      duplexDiscount = roundCurrency(
-        sheetPairs * Number(pricing.double_sided_discount_per_page ?? 0),
+      basePrintCost = roundCurrency(
+        totalImpressions * unitPageRate * Number(pricing.double_sided_multiplier ?? 1),
       );
-    }
 
-    let additionalCopyDiscount = 0;
-    if (copies > 1 && Number(pricing.additional_copy_discount_percent ?? 0) > 0) {
-      const extraCopyImpressions = effectivePages * (copies - 1);
-      const extraCost = extraCopyImpressions * unitPageRate;
-      additionalCopyDiscount = roundCurrency(
-        (extraCost * Number(pricing.additional_copy_discount_percent)) / 100,
-      );
+      const templateRate = Number(pricing.template_rates?.[item.templateType] ?? 0);
+      templateSurcharge = roundCurrency(templateRate);
+
+      if (item.duplex === 'double' && effectivePages >= 2) {
+        const sheetPairs = Math.floor(effectivePages / 2) * copies;
+        duplexDiscount = roundCurrency(
+          sheetPairs * Number(pricing.double_sided_discount_per_page ?? 0),
+        );
+      }
+
+      if (copies > 1 && Number(pricing.additional_copy_discount_percent ?? 0) > 0) {
+        const extraCopyImpressions = effectivePages * (copies - 1);
+        const extraCost = extraCopyImpressions * unitPageRate;
+        additionalCopyDiscount = roundCurrency(
+          (extraCost * Number(pricing.additional_copy_discount_percent)) / 100,
+        );
+      }
     }
 
     const lineBeforeBulk = Math.max(
@@ -481,11 +529,11 @@ export const QUICK_PRINT_TEMPLATES: QuickPrintTemplateMeta[] = [
   {
     type: 'pan',
     title: 'PAN Card Print',
-    subtitle: 'Single-sheet A4 layout ready for lamination',
-    status: 'coming_soon',
+    subtitle: 'Centered on top of A4 sheet with crop & cut guide',
+    status: 'active',
     defaultPaperSize: 'A4',
     defaultColorMode: 'color',
-    recommendedNotes: 'Future-ready template slot; configurable by shopkeepers.',
+    recommendedNotes: 'Maintains exact CR80 PAN proportions without stretching.',
   },
   {
     type: 'id_card',

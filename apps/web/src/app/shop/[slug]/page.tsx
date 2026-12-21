@@ -119,6 +119,8 @@ export default function ShopQrPage({
 
   const isDualSideCard =
     templateType === 'aadhaar' || templateType === 'id_card';
+  const isSingleSideCard = templateType === 'pan';
+  const isCardTemplate = isDualSideCard || isSingleSideCard;
 
   // Shared print preferences
   const [copies, setCopies] = useState(1);
@@ -204,24 +206,24 @@ export default function ShopQrPage({
 
   const priceSummary = useMemo(() => {
     if (!shop) return null;
-    const effectivePages = isDualSideCard
+    const effectivePages = isCardTemplate
       ? 1
       : parseSelectedPageCount(selectedPages, docPageCount);
     return calculateOrderPricing(shop.pricing, [
       {
         templateType,
-        pageCount: isDualSideCard ? 1 : docPageCount,
+        pageCount: isCardTemplate ? 1 : docPageCount,
         selectedPageCount: effectivePages,
         copies,
-        paperSize: isDualSideCard ? 'A4' : paperSize,
+        paperSize: isCardTemplate ? 'A4' : paperSize,
         colorMode,
-        duplex: isDualSideCard ? 'single' : duplex,
+        duplex: isCardTemplate ? 'single' : duplex,
       },
     ]);
   }, [
     shop,
     templateType,
-    isDualSideCard,
+    isCardTemplate,
     selectedPages,
     docPageCount,
     copies,
@@ -245,13 +247,19 @@ export default function ShopQrPage({
       );
       return;
     }
+    if (isSingleSideCard && !aadhaarFront) {
+      setSubmitError('Please upload or scan your PAN card image.');
+      return;
+    }
 
     setSubmitting(true);
     try {
       const fd = new FormData();
-      if (isDualSideCard) {
+      if (isCardTemplate) {
         fd.append('aadhaarFront', aadhaarFront!);
-        fd.append('aadhaarBack', aadhaarBack!);
+        if (isDualSideCard && aadhaarBack) {
+          fd.append('aadhaarBack', aadhaarBack);
+        }
       } else {
         fd.append('document', docFile!);
       }
@@ -263,16 +271,16 @@ export default function ShopQrPage({
           customerNote: customerNote.trim(),
           templateType,
           copies,
-          paperSize: isDualSideCard ? 'A4' : paperSize,
+          paperSize: isCardTemplate ? 'A4' : paperSize,
           colorMode,
-          duplex: isDualSideCard ? 'single' : duplex,
+          duplex: isCardTemplate ? 'single' : duplex,
           selectedPages,
           rotations,
           cropData: imgCrop,
           pageOrder,
-          aadhaarOptions: isDualSideCard
+          aadhaarOptions: isCardTemplate
             ? {
-                layoutFormat: cardLayoutFormat,
+                layoutFormat: isSingleSideCard ? 'single_top' : cardLayoutFormat,
                 aadhaarMasked: templateType === 'aadhaar' && aadhaarMasked,
                 colorMode,
                 front: {
@@ -281,12 +289,14 @@ export default function ShopQrPage({
                   offsetY: aadhaarFrontOffsetY,
                   crop: aadhaarFrontCrop,
                 },
-                back: {
-                  rotate: aadhaarBackRotate,
-                  offsetX: aadhaarBackOffsetX,
-                  offsetY: aadhaarBackOffsetY,
-                  crop: aadhaarBackCrop,
-                },
+                back: isDualSideCard
+                  ? {
+                      rotate: aadhaarBackRotate,
+                      offsetX: aadhaarBackOffsetX,
+                      offsetY: aadhaarBackOffsetY,
+                      crop: aadhaarBackCrop,
+                    }
+                  : undefined,
               }
             : undefined,
           paymentMethod,
@@ -411,7 +421,7 @@ export default function ShopQrPage({
                 </p>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <span className="text-slate-500">Aadhaar A4</span>
+                <span className="text-slate-500">Aadhaar / PAN / ID</span>
                 <p className="font-bold text-slate-900">
                   ₹{shop.pricing.template_rates.aadhaar}
                 </p>
@@ -450,7 +460,11 @@ export default function ShopQrPage({
                         setTemplateType(tpl.type);
                         setPaperSize(tpl.defaultPaperSize);
                         setColorMode(tpl.defaultColorMode);
-                        if (tpl.type === 'aadhaar' || tpl.type === 'id_card') {
+                        if (
+                          tpl.type === 'aadhaar' ||
+                          tpl.type === 'pan' ||
+                          tpl.type === 'id_card'
+                        ) {
                           setDuplex('single');
                         }
                       }}
@@ -471,9 +485,11 @@ export default function ShopQrPage({
                             Future Ready
                           </span>
                         ) : (
-                          (tpl.type === 'aadhaar' || tpl.type === 'id_card') && (
+                          (tpl.type === 'aadhaar' ||
+                            tpl.type === 'pan' ||
+                            tpl.type === 'id_card') && (
                             <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                              ₹{shop.pricing.template_rates[tpl.type] ?? 20}
+                              ₹{shop.pricing.template_rates.aadhaar ?? 20}
                             </span>
                           )
                         )}
@@ -630,10 +646,14 @@ export default function ShopQrPage({
                     <h2 className="text-base font-bold text-slate-900">
                       {templateType === 'aadhaar'
                         ? '1. Aadhaar Card Front & Back (Single A4 Sheet)'
-                        : '1. College / Office ID Card Front & Back (Single A4 Sheet)'}
+                        : templateType === 'pan'
+                          ? '1. PAN Card (Single A4 Sheet)'
+                          : '1. College / Office ID Card Front & Back (Single A4 Sheet)'}
                     </h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Arrange both sides cleanly on one A4 sheet without stretching.
+                      {isSingleSideCard
+                        ? 'Arrange your PAN card cleanly near the top of an A4 sheet without stretching.'
+                        : 'Arrange both sides cleanly on one A4 sheet without stretching.'}
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
@@ -642,6 +662,7 @@ export default function ShopQrPage({
                 </div>
 
                 {/* Layout Format Switcher (Side-by-Side Top vs Top & Bottom) */}
+                {isDualSideCard && (
                 <div className="mt-4">
                   <label className="block text-xs font-bold text-slate-700">
                     A4 Sheet Layout Format
@@ -696,11 +717,20 @@ export default function ShopQrPage({
                     </button>
                   </div>
                 </div>
+                )}
 
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div
+                  className={
+                    isDualSideCard
+                      ? 'mt-4 grid gap-4 sm:grid-cols-2'
+                      : 'mt-4 grid gap-4'
+                  }
+                >
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <label className="block text-xs font-bold text-slate-800">
-                      Front Side (Upload or Camera Scan)
+                      {isSingleSideCard
+                        ? 'PAN Card Image (Upload or Camera Scan)'
+                        : 'Front Side (Upload or Camera Scan)'}
                     </label>
                     <input
                       type="file"
@@ -787,10 +817,11 @@ export default function ShopQrPage({
                     )}
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <label className="block text-xs font-bold text-slate-800">
-                      Back Side (Upload or Camera Scan)
-                    </label>
+                  {isDualSideCard && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Back Side (Upload or Camera Scan)
+                      </label>
                     <input
                       type="file"
                       accept="image/jpeg,image/png"
@@ -874,7 +905,8 @@ export default function ShopQrPage({
                         </div>
                       </div>
                     )}
-                  </div>
+                    </div>
+                  )}
                 </div>
 
                 {templateType === 'aadhaar' && (
@@ -896,10 +928,14 @@ export default function ShopQrPage({
                   <p className="text-xs font-semibold text-slate-700">
                     A4 Sheet Live Preview (Instant Exact Print Output)
                   </p>
-                  {aadhaarFront && aadhaarBack ? (
+                  {(
+                    isSingleSideCard
+                      ? Boolean(aadhaarFront)
+                      : Boolean(aadhaarFront && aadhaarBack)
+                  ) ? (
                     <CardSheetPreviewCanvas
-                      frontFile={aadhaarFront}
-                      backFile={aadhaarBack}
+                      frontFile={aadhaarFront!}
+                      backFile={isDualSideCard ? aadhaarBack : null}
                       frontRotate={aadhaarFrontRotate}
                       backRotate={aadhaarBackRotate}
                       frontCrop={aadhaarFrontCrop}
@@ -908,13 +944,15 @@ export default function ShopQrPage({
                       frontOffsetY={aadhaarFrontOffsetY}
                       backOffsetX={aadhaarBackOffsetX}
                       backOffsetY={aadhaarBackOffsetY}
-                      layoutFormat={cardLayoutFormat}
+                      layoutFormat={isSingleSideCard ? 'single_top' : cardLayoutFormat}
                       colorMode={colorMode}
                       aadhaarMasked={templateType === 'aadhaar' && aadhaarMasked}
                     />
                   ) : (
                     <div className="mt-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
-                      Upload both front and back images to preview your A4 sheet.
+                      {isSingleSideCard
+                        ? 'Upload your PAN card image to preview your A4 sheet.'
+                        : 'Upload both front and back images to preview your A4 sheet.'}
                     </div>
                   )}
                 </div>
@@ -955,8 +993,8 @@ export default function ShopQrPage({
                     Paper Size
                   </label>
                   <select
-                    value={isDualSideCard ? 'A4' : paperSize}
-                    disabled={isDualSideCard}
+                    value={isCardTemplate ? 'A4' : paperSize}
+                    disabled={isCardTemplate}
                     onChange={(e) => setPaperSize(e.target.value as PaperSize)}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
                   >
@@ -987,8 +1025,8 @@ export default function ShopQrPage({
                     Sides
                   </label>
                   <select
-                    value={isDualSideCard ? 'single' : duplex}
-                    disabled={isDualSideCard}
+                    value={isCardTemplate ? 'single' : duplex}
+                    disabled={isCardTemplate}
                     onChange={(e) => setDuplex(e.target.value as DuplexMode)}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
                   >
@@ -1040,17 +1078,29 @@ export default function ShopQrPage({
                       key={line.itemIndex}
                       className="space-y-1 border-b border-slate-100 pb-2 text-xs text-slate-600"
                     >
-                      <div className="flex justify-between font-medium text-slate-800">
-                        <span>
-                          {line.effectivePages} pg × {line.copies} copy ({line.paperSize}{' '}
-                          {line.colorMode === 'color' ? 'Colour' : 'B&W'})
-                        </span>
-                        <span>₹{line.basePrintCost.toFixed(2)}</span>
-                      </div>
+                      {line.basePrintCost > 0 && (
+                        <div className="flex justify-between font-medium text-slate-800">
+                          <span>
+                            {line.effectivePages} pg × {line.copies} copy (
+                            {line.paperSize}{' '}
+                            {line.colorMode === 'color' ? 'Colour' : 'B&W'})
+                          </span>
+                          <span>₹{line.basePrintCost.toFixed(2)}</span>
+                        </div>
+                      )}
                       {line.templateSurcharge > 0 && (
-                        <div className="flex justify-between">
-                          <span>Template ({line.templateType})</span>
-                          <span>+₹{line.templateSurcharge.toFixed(2)}</span>
+                        <div className="flex justify-between font-medium text-slate-800">
+                          <span>
+                            {line.templateType === 'aadhaar'
+                              ? 'Aadhaar A4'
+                              : line.templateType === 'pan'
+                                ? 'PAN Card A4'
+                                : line.templateType === 'id_card'
+                                  ? 'ID Card A4'
+                                  : `Template (${line.templateType})`}{' '}
+                            × {line.copies} copy
+                          </span>
+                          <span>₹{line.templateSurcharge.toFixed(2)}</span>
                         </div>
                       )}
                       {line.duplexDiscount > 0 && (
