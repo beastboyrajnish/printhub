@@ -11,7 +11,6 @@ import {
   AlertTriangle,
   RefreshCw,
   QrCode,
-  Send,
 } from 'lucide-react';
 import { apiFetch, API_URL } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -77,10 +76,6 @@ export default function TrackOrderPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [utrRef, setUtrRef] = useState('');
-  const [reportingUpi, setReportingUpi] = useState(false);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
-
   const [complaintCat, setComplaintCat] = useState('payment_dispute');
   const [complaintDesc, setComplaintDesc] = useState('');
   const [complaintContact, setComplaintContact] = useState('');
@@ -112,29 +107,6 @@ export default function TrackOrderPage({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
-
-  async function handleReportUpi(e: React.FormEvent) {
-    e.preventDefault();
-    setReportingUpi(true);
-    setActionMessage(null);
-    try {
-      const res = await apiFetch<{ message: string }>(
-        `/payments/track/${token}/report-upi`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ customerReference: utrRef }),
-        },
-      );
-      setActionMessage(res.message);
-      await fetchOrder();
-    } catch (err) {
-      setActionMessage(
-        err instanceof Error ? err.message : 'Could not report payment.',
-      );
-    } finally {
-      setReportingUpi(false);
-    }
-  }
 
   async function handleCancelOrder() {
     if (!confirm('Cancel this print order? Your uploaded files will be deleted immediately.')) {
@@ -230,8 +202,8 @@ export default function TrackOrderPage({
             </div>
             <div className="flex flex-col items-end gap-1.5">
               <StatusBadge value={order.status} />
-              <span className="text-xs text-slate-500">
-                Payment: <StatusBadge value={order.paymentStatus} />
+              <span className="text-xs font-semibold uppercase text-slate-600">
+                {order.paymentMethod}
               </span>
             </div>
           </div>
@@ -261,11 +233,8 @@ export default function TrackOrderPage({
           )}
         </div>
 
-        {/* UPI QR Payment Action (only when UPI & not yet verified) */}
+        {/* UPI QR Display (when paying via UPI) */}
         {order.paymentMethod === 'upi' &&
-          !['verified', 'refund_pending', 'refunded'].includes(
-            payment.verificationStatus,
-          ) &&
           !['rejected', 'cancelled', 'expired'].includes(order.status) && (
             <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
               <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
@@ -273,10 +242,8 @@ export default function TrackOrderPage({
                 Pay ₹{order.totalAmount.toFixed(2)} via Shop UPI QR
               </h2>
               <p className="mt-1 text-xs text-slate-600">
-                Scan the shop&apos;s UPI QR below using any UPI app, pay exact amount{' '}
-                <strong>₹{order.totalAmount.toFixed(2)}</strong>, then report payment
-                here. Note: Reporting does not auto-verify—the shopkeeper confirms receipt
-                in their UPI account.
+                Scan the shop&apos;s UPI QR below using any UPI app to pay{' '}
+                <strong>₹{order.totalAmount.toFixed(2)}</strong> at the counter.
               </p>
 
               <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row">
@@ -287,40 +254,11 @@ export default function TrackOrderPage({
                     className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2"
                   />
                 )}
-                <form onSubmit={handleReportUpi} className="flex-1 space-y-3">
-                  {shop.upiId && (
-                    <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                      UPI ID: <strong className="text-slate-900">{shop.upiId}</strong>
-                    </div>
-                  )}
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      UPI Transaction / UTR Reference (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={utrRef}
-                      onChange={(e) => setUtrRef(e.target.value)}
-                      placeholder="e.g. 435198204112"
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
+                {shop.upiId && (
+                  <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                    UPI ID: <strong className="text-slate-900">{shop.upiId}</strong>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={reportingUpi}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-                  >
-                    <Send className="h-4 w-4" />
-                    {payment.verificationStatus === 'reported'
-                      ? 'Update Reported UPI Payment'
-                      : 'I Have Paid via UPI'}
-                  </button>
-                  {actionMessage && (
-                    <p className="text-xs font-medium text-blue-700">
-                      {actionMessage}
-                    </p>
-                  )}
-                </form>
+                )}
               </div>
             </div>
           )}

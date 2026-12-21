@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { X, Download, CheckCircle2, XCircle, Printer, Banknote } from 'lucide-react';
+import { X, Download, Printer } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { StatusBadge } from '@/components/StatusBadge';
 
@@ -20,8 +20,6 @@ export function OrderDetailModal({
   const [detail, setDetail] = useState<{ order: any; items: any[]; printJobs: any[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
-  const [rejectReason, setRejectReason] = useState('');
-  const [showRejectBox, setShowRejectBox] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
@@ -130,13 +128,7 @@ export function OrderDetailModal({
                   <span className="font-bold uppercase text-slate-900">
                     {detail.order.payment_method}
                   </span>
-                  <StatusBadge value={detail.order.payment_status} />
                 </div>
-                {detail.order.customer_reference && (
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    Ref: {detail.order.customer_reference}
-                  </p>
-                )}
               </div>
             </div>
 
@@ -210,67 +202,6 @@ export function OrderDetailModal({
               </div>
             </div>
 
-            {/* Payment Verification Controls */}
-            {detail.order.payment_method === 'upi' &&
-              ['unpaid', 'reported'].includes(detail.order.payment_status) &&
-              !['rejected', 'cancelled', 'refund_pending'].includes(
-                detail.order.status,
-              ) && (
-                <div className="rounded-xl border border-orange-200 bg-orange-50 p-4">
-                  <p className="text-xs font-bold text-orange-950">
-                    Manual UPI Verification Required (₹
-                    {Number(detail.order.total_amount).toFixed(2)})
-                  </p>
-                  <p className="mt-0.5 text-xs text-orange-800">
-                    Check your UPI app before verifying. Never accept unverified
-                    prepaid orders for printing.
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      disabled={actionBusy}
-                      onClick={() =>
-                        runAction(`/payments/${orderId}/verify`, {
-                          decision: 'verified',
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Verify UPI Received
-                    </button>
-                    <button
-                      disabled={actionBusy}
-                      onClick={() =>
-                        runAction(`/payments/${orderId}/verify`, {
-                          decision: 'rejected',
-                          note: 'Payment not received in shop UPI account',
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-                    >
-                      <XCircle className="h-3.5 w-3.5" /> Mark Unpaid
-                    </button>
-                  </div>
-                </div>
-              )}
-
-            {detail.order.payment_method === 'cash' &&
-              detail.order.payment_status !== 'verified' && (
-                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                  <span className="text-xs text-slate-700">
-                    Cash Payment Status: <strong>{detail.order.payment_status}</strong>
-                  </span>
-                  <button
-                    disabled={actionBusy}
-                    onClick={() =>
-                      runAction(`/payments/${orderId}/mark-cash-paid`, {})
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <Banknote className="h-3.5 w-3.5" /> Mark Cash Collected
-                  </button>
-                </div>
-              )}
-
             {/* Order Lifecycle Action Buttons */}
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
               {['pending', 'payment_pending', 'awaiting_payment_verification'].includes(
@@ -280,13 +211,17 @@ export function OrderDetailModal({
                   <button
                     disabled={actionBusy}
                     onClick={() => runAction(`/orders/${orderId}/accept`)}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    Accept &amp; Queue Order
+                    Accept &amp; Start Printing
                   </button>
                   <button
                     disabled={actionBusy}
-                    onClick={() => setShowRejectBox((v) => !v)}
+                    onClick={() =>
+                      runAction(`/orders/${orderId}/reject`, {
+                        reason: 'Rejected by shopkeeper',
+                      })
+                    }
                     className="rounded-lg border border-rose-300 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
                   >
                     Reject Order
@@ -339,32 +274,6 @@ export function OrderDetailModal({
                 </button>
               )}
             </div>
-
-            {showRejectBox && (
-              <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3">
-                <label className="block text-xs font-semibold text-rose-900">
-                  Rejection Reason (shown to customer)
-                </label>
-                <input
-                  type="text"
-                  value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
-                  placeholder="e.g. Blurry scan / Printer paper out / Payment not received"
-                  className="w-full rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs"
-                />
-                <button
-                  disabled={actionBusy || !rejectReason.trim()}
-                  onClick={() =>
-                    runAction(`/orders/${orderId}/reject`, {
-                      reason: rejectReason,
-                    })
-                  }
-                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-                >
-                  Confirm Reject
-                </button>
-              </div>
-            )}
           </div>
         )}
       </div>

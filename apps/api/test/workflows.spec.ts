@@ -160,28 +160,7 @@ describe('Print Hub Complete End-to-End Workflows', () => {
       expect(trackRes.body.privacy.isSensitiveAadhaar).toBe(true);
       expect(trackRes.body.privacy.allFilesDeleted).toBe(false);
 
-      // Customer reports UPI payment -> MUST stay 'reported' (never 'verified')
-      const reportRes = await request(app.getHttpServer())
-        .post(`/payments/track/${orderRes.body.trackingToken}/report-upi`)
-        .send({ customerReference: 'UTR123456789' })
-        .expect(201);
-      expect(reportRes.body.paymentStatus).toBe('reported');
-
-      // Shopkeeper CANNOT accept/print unverified prepaid UPI order
-      await request(app.getHttpServer())
-        .post(`/orders/${orderRes.body.orderId}/accept`)
-        .set('Authorization', `Bearer ${shop1Token}`)
-        .expect(400);
-
-      // Shopkeeper verifies UPI payment manually
-      const verifyRes = await request(app.getHttpServer())
-        .post(`/payments/${orderRes.body.orderId}/verify`)
-        .set('Authorization', `Bearer ${shop1Token}`)
-        .send({ decision: 'verified' })
-        .expect(201);
-      expect(verifyRes.body.paymentStatus).toBe('verified');
-
-      // Now shopkeeper can accept & queue the order
+      // Shopkeeper accepts & queues immediately without payment verification gate
       const acceptRes = await request(app.getHttpServer())
         .post(`/orders/${orderRes.body.orderId}/accept`)
         .set('Authorization', `Bearer ${shop1Token}`)
@@ -413,20 +392,14 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .set('Authorization', `Bearer ${shop2Token}`)
         .expect(404);
 
-      // Report UPI then reject -> must produce refund_pending + instructions
-      await request(app.getHttpServer())
-        .post(`/payments/track/${ord.body.trackingToken}/report-upi`)
-        .send({ customerReference: 'UTR999' })
-        .expect(201);
-
+      // One-click reject (without requiring reason) rejects & does NOT queue for printing
       const rejRes = await request(app.getHttpServer())
         .post(`/orders/${ord.body.orderId}/reject`)
         .set('Authorization', `Bearer ${shop1Token}`)
-        .send({ reason: 'Shop closing early' })
+        .send({})
         .expect(201);
 
-      expect(rejRes.body.status).toBe('refund_pending');
-      expect(rejRes.body.refundInstructions).toContain('Manual refund required');
+      expect(rejRes.body.status).toBe('rejected');
     });
   });
 

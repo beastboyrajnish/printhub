@@ -93,7 +93,7 @@ describe('Pricing Engine, Printer Capability Matching, Auto-Accept Gate & Admin 
     expect(res.totalAmount).toBe(85.5);
   });
 
-  it('auto-accept holds unverified UPI until manual verification, and holds jobs when no printer matches', async () => {
+  it('auto-accept queues orders immediately without payment verification, and holds jobs when no printer matches', async () => {
     // Update shop 2 pricing and enable auto-accept
     await request(app.getHttpServer())
       .put('/shops/me/pricing')
@@ -129,21 +129,8 @@ describe('Pricing Engine, Printer Capability Matching, Auto-Accept Gate & Admin 
       )
       .expect(201);
 
-    // Unverified UPI MUST NOT auto-accept
-    expect(ord.body.status).toBe('payment_pending');
-
-    await request(app.getHttpServer())
-      .post(`/payments/track/${ord.body.trackingToken}/report-upi`)
-      .send({ customerReference: 'UPIAUTO1' })
-      .expect(201);
-
-    // Manual verification triggers auto-accept -> queues job
-    const ver = await request(app.getHttpServer())
-      .post(`/payments/${ord.body.orderId}/verify`)
-      .set('Authorization', `Bearer ${shop2Token}`)
-      .send({ decision: 'verified' })
-      .expect(201);
-    expect(ver.body.autoAccepted).toBe(true);
+    // Auto-accept queues immediately without payment verification gate
+    expect(ord.body.status).toBe('queued');
 
     // Queue job should exist with printer_id = null because no online printer supports Legal + color
     const qRes = await request(app.getHttpServer())

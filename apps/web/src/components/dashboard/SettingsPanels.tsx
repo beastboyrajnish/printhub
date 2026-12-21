@@ -335,7 +335,7 @@ export function UpiAndProfilePanel({
               <p className="text-xs text-slate-500">No UPI QR uploaded yet.</p>
             )}
             <p className="mt-2 text-xs text-slate-600">
-              Note: Static UPI QR payments require manual verification in your UPI app.
+              Customers can scan this UPI QR directly on their order screen.
             </p>
           </div>
         </div>
@@ -418,7 +418,7 @@ export function UpiAndProfilePanel({
             >
               <option value="manual">Manual Acceptance (Recommended)</option>
               <option value="auto">
-                Automatic (Verified / Cash-at-Pickup Only)
+                Automatic (Accept &amp; Queue Immediately)
               </option>
             </select>
           </div>

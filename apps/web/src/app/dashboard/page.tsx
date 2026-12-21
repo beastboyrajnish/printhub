@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { io } from 'socket.io-client';
@@ -106,9 +106,15 @@ export default function ShopkeeperDashboardPage() {
   });
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [toast, setToast] = useState<{ title: string; body: string } | null>(
-    null,
-  );
+  const [popupBusy, setPopupBusy] = useState(false);
+  const [popupError, setPopupError] = useState<string | null>(null);
+  const [actedOrderIds, setActedOrderIds] = useState<string[]>([]);
+  const seenPendingIdsRef = useRef<Set<string>>(new Set());
+  const soundEnabledRef = useRef(true);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   async function loadAll(token: string, role: string) {
     try {
@@ -125,6 +131,20 @@ export default function ShopkeeperDashboardPage() {
       setSoundEnabled(
         Boolean((meState as { shop: { sound_alerts_enabled: boolean } }).shop?.sound_alerts_enabled ?? true),
       );
+      // Play alert chime once when a brand-new incoming pending order is detected
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const incomingPending = (ordList as any[]).filter((o) =>
+        ['pending', 'payment_pending', 'awaiting_payment_verification'].includes(
+          o.status,
+        ),
+      );
+      const hasUnseen = incomingPending.some(
+        (o) => !seenPendingIdsRef.current.has(o.id),
+      );
+      if (seenPendingIdsRef.current.size > 0 && hasUnseen && soundEnabledRef.current) {
+        playAlertChime();
+      }
+      incomingPending.forEach((o) => seenPendingIdsRef.current.add(o.id));
       setOrders(ordList);
       setPrinters(prnList);
       setQueue(qList);
@@ -150,43 +170,75 @@ export default function ShopkeeperDashboardPage() {
     setAuth(stored);
     loadAll(stored.accessToken, stored.user.role);
 
+    const pollTimer = setInterval(() => {
+      loadAll(stored.accessToken, stored.user.role);
+    }, 5000);
+
     const socket = io(`${API_URL}/realtime`, { transports: ['websocket'] });
     socket.on('connect', () => {
       socket.emit('join_shop', { token: stored.accessToken });
     });
 
-    const onEvent = (payload: { notification?: { title: string; body: string } }) => {
-      if (payload?.notification) {
-        setToast({
-          title: payload.notification.title,
+    const onNewOrder = (payload: {
+      notification?: { title: string; body: string };
+    }) => {
+      if (
+        payload?.notification &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        new Notification(payload.notification.title, {
           body: payload.notification.body,
         });
-        if (soundEnabled) playAlertChime();
-        if (
-          typeof Notification !== 'undefined' &&
-          Notification.permission === 'granted'
-        ) {
-          new Notification(payload.notification.title, {
-            body: payload.notification.body,
-          });
-        }
       }
       loadAll(stored.accessToken, stored.user.role);
     };
 
-    socket.on('order.created', onEvent);
-    socket.on('payment.reported', onEvent);
-    socket.on('print_job.updated', onEvent);
-    socket.on('printer.unavailable', onEvent);
-    socket.on('printing_control.updated', () =>
-      loadAll(stored.accessToken, stored.user.role),
-    );
+    const onRefreshOnly = () => {
+      loadAll(stored.accessToken, stored.user.role);
+    };
+
+    socket.on('order.created', onNewOrder);
+    socket.on('print_job.updated', onRefreshOnly);
+    socket.on('printer.unavailable', onRefreshOnly);
+    socket.on('printing_control.updated', onRefreshOnly);
 
     return () => {
+      clearInterval(pollTimer);
       socket.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function handlePopupDecision(
+    orderId: string,
+    decision: 'accept' | 'reject',
+  ) {
+    if (!auth) return;
+    setPopupBusy(true);
+    setPopupError(null);
+    try {
+      if (decision === 'accept') {
+        await apiFetch(`/orders/${orderId}/accept`, {
+          method: 'POST',
+          token: auth.accessToken,
+          body: JSON.stringify({}),
+        });
+      } else {
+        await apiFetch(`/orders/${orderId}/reject`, {
+          method: 'POST',
+          token: auth.accessToken,
+          body: JSON.stringify({ reason: 'Rejected by shopkeeper' }),
+        });
+      }
+      setActedOrderIds((prev) => [...prev, orderId]);
+      await loadAll(auth.accessToken, auth.user.role);
+    } catch (err) {
+      setPopupError(err instanceof Error ? err.message : 'Action failed.');
+    } finally {
+      setPopupBusy(false);
+    }
+  }
 
   async function setControlState(
     nextState: 'running' | 'paused' | 'emergency_stopped',
@@ -327,10 +379,9 @@ export default function ShopkeeperDashboardPage() {
                     ₹{Number(o.total_amount).toFixed(2)}
                   </td>
                   <td className="px-4 py-3">
-                    <span className="font-semibold uppercase">
+                    <span className="font-semibold uppercase text-slate-700">
                       {o.payment_method}
-                    </span>{' '}
-                    <StatusBadge value={o.payment_status} />
+                    </span>
                   </td>
                   <td className="px-4 py-3">
                     <StatusBadge value={o.status} />
@@ -470,20 +521,6 @@ export default function ShopkeeperDashboardPage() {
             </div>
           </div>
         </header>
-
-        {toast && (
-          <div className="mx-6 mt-4 flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-950">
-            <div>
-              <strong>{toast.title}:</strong> {toast.body}
-            </div>
-            <button
-              onClick={() => setToast(null)}
-              className="font-semibold text-blue-700 hover:underline"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
 
         <main className="flex-1 p-6">
           {view === 'overview' && (
@@ -838,6 +875,57 @@ export default function ShopkeeperDashboardPage() {
           )}
         </main>
       </div>
+
+      {(() => {
+        const activePopupOrder =
+          newOrders.find((o) => !actedOrderIds.includes(o.id)) || null;
+        if (!activePopupOrder) return null;
+        return (
+          <div
+            role="alertdialog"
+            aria-label="Incoming print order"
+            className="fixed right-5 top-4 z-50 w-72 rounded-xl border-2 border-slate-900 bg-white p-4 shadow-2xl"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              ORDER ID
+            </p>
+            <p className="mt-0.5 text-lg font-extrabold tracking-tight text-slate-950">
+              {activePopupOrder.order_code}
+            </p>
+            <p className="mt-1 truncate text-xs text-slate-600">
+              {activePopupOrder.items?.[0]?.displayName || 'Print Order'} • ₹
+              {Number(activePopupOrder.total_amount).toFixed(2)}
+            </p>
+            {popupError && (
+              <p className="mt-1.5 text-[11px] font-semibold text-rose-600">
+                {popupError}
+              </p>
+            )}
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={popupBusy}
+                onClick={() =>
+                  handlePopupDecision(activePopupOrder.id, 'accept')
+                }
+                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                disabled={popupBusy}
+                onClick={() =>
+                  handlePopupDecision(activePopupOrder.id, 'reject')
+                }
+                className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                Reject
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {selectedOrderId && (
         <OrderDetailModal

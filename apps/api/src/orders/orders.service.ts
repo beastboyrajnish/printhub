@@ -268,16 +268,9 @@ export class OrdersService {
     const sessionTokenHash = this.crypto.hashToken(rawSessionToken);
     const orderCode = this.crypto.generateOrderCode();
 
-    const isAutoEligible =
-      shop.acceptance_mode === 'auto' &&
-      payload.paymentMethod === 'cash' &&
-      shop.cash_policy === 'at_pickup';
+    const isAutoEligible = shop.acceptance_mode === 'auto';
 
-    const initialStatus = isAutoEligible
-      ? 'accepted'
-      : payload.paymentMethod === 'upi' || shop.cash_policy === 'before_printing'
-        ? 'payment_pending'
-        : 'pending';
+    const initialStatus = isAutoEligible ? 'accepted' : 'pending';
 
     const deleteAfter = new Date(
       Date.now() + this.env.abandonedOrderRetentionHours * 3600_000,
@@ -788,21 +781,6 @@ export class OrdersService {
       throw new BadRequestException(`Cannot accept order in status "${order.status}".`);
     }
 
-    if (order.payment_method === 'upi' && order.payment_status !== 'verified') {
-      throw new BadRequestException(
-        'Cannot accept & print an unverified prepaid UPI order. Verify the UPI payment first.',
-      );
-    }
-    if (
-      order.payment_method === 'cash' &&
-      order.cash_policy === 'before_printing' &&
-      order.payment_status !== 'verified'
-    ) {
-      throw new BadRequestException(
-        'This shop requires cash payment before printing. Mark cash collected first.',
-      );
-    }
-
     await this.db.query(
       `UPDATE orders SET status = 'accepted', accepted_at = NOW(), updated_at = NOW() WHERE id = $1`,
       [orderId],
@@ -837,11 +815,9 @@ export class OrdersService {
     orderId: string,
     actorId: string,
     actorRole: 'shopkeeper' | 'staff',
-    reason: string,
+    reason?: string,
   ) {
-    if (!reason?.trim()) {
-      throw new BadRequestException('Please provide a rejection reason.');
-    }
+    const cleanReason = reason?.trim() || 'Rejected by shopkeeper';
 
     const res = await this.db.query<{
       id: string;
@@ -882,7 +858,7 @@ export class OrdersService {
              payment_status = CASE WHEN $4 THEN 'refund_pending' ELSE payment_status END,
              updated_at = NOW()
          WHERE id = $1`,
-        [orderId, nextOrderStatus, reason.trim(), needsManualRefund],
+        [orderId, nextOrderStatus, cleanReason, needsManualRefund],
       );
 
       if (needsManualRefund) {
@@ -910,12 +886,12 @@ export class OrdersService {
       orderCode: order.order_code,
       title: needsManualRefund ? 'Order Rejected — Refund Pending' : 'Order Rejected',
       body: needsManualRefund
-        ? `${reason.trim()} — ${refundInstructions}`
-        : reason.trim(),
+        ? `${cleanReason} — ${refundInstructions}`
+        : cleanReason,
       event: 'order.updated',
       payload: {
         status: nextOrderStatus,
-        rejectionReason: reason.trim(),
+        rejectionReason: cleanReason,
         refundInstructions,
       },
     });

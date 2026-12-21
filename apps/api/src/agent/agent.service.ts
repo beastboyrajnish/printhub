@@ -286,7 +286,6 @@ export class AgentService {
     }
 
     const claimed = await this.db.withTransaction(async (client) => {
-      // Never dispatch unverified prepaid UPI orders!
       const nextRes = await client.query<{
         id: string;
         job_uid: string;
@@ -299,7 +298,6 @@ export class AgentService {
          WHERE pj.shop_id = $1
            AND pj.status = 'queued'
            AND (pj.device_id IS NULL OR pj.device_id = $2)
-           AND (o.payment_method = 'cash' OR o.payment_status = 'verified')
          ORDER BY pj.created_at ASC
          FOR UPDATE OF pj SKIP LOCKED
          LIMIT 1`,

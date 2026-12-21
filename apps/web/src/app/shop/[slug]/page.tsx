@@ -1164,8 +1164,7 @@ export default function ShopQrPage({
                 {paymentMethod === 'upi' ? (
                   <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
                     After submitting, you&apos;ll see the shop&apos;s UPI QR code to
-                    pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong>. The
-                    shopkeeper manually verifies payment before printing.
+                    pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong>.
                   </p>
                 ) : (
                   <p className="mt-2.5 rounded-lg bg-slate-100 p-2.5 text-xs text-slate-700">
