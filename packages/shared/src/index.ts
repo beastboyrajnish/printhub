@@ -58,6 +58,166 @@ export type TemplateType =
 
 export type CardLayoutFormat = 'side_by_side' | 'top_bottom';
 
+export interface CropRectNormalized {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AadhaarSideTransform {
+  rotate?: number;
+  crop?: CropRectNormalized;
+  offsetX?: number;
+  offsetY?: number;
+  maskRect?: CropRectNormalized;
+}
+
+export interface AadhaarLayoutOptions {
+  layoutFormat?: CardLayoutFormat;
+  front?: AadhaarSideTransform;
+  back?: AadhaarSideTransform;
+  aadhaarMasked?: boolean;
+  colorMode?: ColorMode;
+}
+
+export interface CardSheetPlacement {
+  layoutFormat: CardLayoutFormat;
+  fx: number;
+  fy: number;
+  fw: number;
+  fh: number;
+  bx: number;
+  by: number;
+  bw: number;
+  bh: number;
+  guideLines: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+}
+
+/**
+ * Computes proportional Front & Back A4 placement for both top-down canvas/SVG preview
+ * and bottom-up PDF page coordinates so instant client previews match printed PDFs 1:1.
+ */
+export function computeCardSheetPlacement(params: {
+  a4W: number;
+  a4H: number;
+  frontW: number;
+  frontH: number;
+  backW: number;
+  backH: number;
+  opts?: AadhaarLayoutOptions;
+  yTopDown: boolean;
+}): CardSheetPlacement {
+  const { a4W, a4H, frontW, frontH, backW, backH, opts = {}, yTopDown } = params;
+  const layoutFormat: CardLayoutFormat = opts.layoutFormat || 'side_by_side';
+  const clamp = (val: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, val));
+
+  const safeFW = Math.max(1, frontW);
+  const safeFH = Math.max(1, frontH);
+  const safeBW = Math.max(1, backW);
+  const safeBH = Math.max(1, backH);
+
+  if (layoutFormat === 'side_by_side') {
+    const maxCardW = 256;
+    const maxCardH = 190;
+    const frontScale = Math.min(maxCardW / safeFW, maxCardH / safeFH);
+    const backScale = Math.min(maxCardW / safeBW, maxCardH / safeBH);
+    const fw = safeFW * frontScale;
+    const fh = safeFH * frontScale;
+    const bw = safeBW * backScale;
+    const bh = safeBH * backScale;
+
+    const frontOffsetX = clamp(opts.front?.offsetX ?? 0, -0.12, 0.12) * a4W;
+    const frontOffsetY = clamp(opts.front?.offsetY ?? 0, -0.12, 0.12) * a4H;
+    const backOffsetX = clamp(opts.back?.offsetX ?? 0, -0.12, 0.12) * a4W;
+    const backOffsetY = clamp(opts.back?.offsetY ?? 0, -0.12, 0.12) * a4H;
+
+    const halfW = a4W / 2;
+    const fx = clamp((halfW - fw) / 2 + 6 + frontOffsetX, 20, halfW - fw - 10);
+    const bx = clamp(
+      halfW + (halfW - bw) / 2 - 6 + backOffsetX,
+      halfW + 10,
+      a4W - bw - 20,
+    );
+
+    const slotCenterFromTop = 165;
+    const fy = yTopDown
+      ? clamp(slotCenterFromTop - fh / 2 - frontOffsetY, 32, a4H - fh - 32)
+      : clamp(a4H - slotCenterFromTop - fh / 2 + frontOffsetY, 32, a4H - fh - 32);
+    const by = yTopDown
+      ? clamp(slotCenterFromTop - bh / 2 - backOffsetY, 32, a4H - bh - 32)
+      : clamp(a4H - slotCenterFromTop - bh / 2 + backOffsetY, 32, a4H - bh - 32);
+
+    const cutLineY = yTopDown
+      ? Math.min(a4H - 40, Math.max(fy + fh, by + bh) + 26)
+      : Math.max(40, Math.min(fy, by) - 26);
+
+    return {
+      layoutFormat,
+      fx,
+      fy,
+      fw,
+      fh,
+      bx,
+      by,
+      bw,
+      bh,
+      guideLines: [
+        {
+          x1: halfW,
+          y1: yTopDown ? 24 : a4H - 24,
+          x2: halfW,
+          y2: cutLineY,
+        },
+        {
+          x1: 20,
+          y1: cutLineY,
+          x2: a4W - 20,
+          y2: cutLineY,
+        },
+      ],
+    };
+  }
+
+  const maxCardW = 360;
+  const maxCardH = 240;
+  const frontScale = Math.min(maxCardW / safeFW, maxCardH / safeFH);
+  const backScale = Math.min(maxCardW / safeBW, maxCardH / safeBH);
+  const fw = safeFW * frontScale;
+  const fh = safeFH * frontScale;
+  const bw = safeBW * backScale;
+  const bh = safeBH * backScale;
+
+  const frontOffsetX = clamp(opts.front?.offsetX ?? 0, -0.2, 0.2) * a4W;
+  const frontOffsetY = clamp(opts.front?.offsetY ?? 0, -0.15, 0.15) * a4H;
+  const backOffsetX = clamp(opts.back?.offsetX ?? 0, -0.2, 0.2) * a4W;
+  const backOffsetY = clamp(opts.back?.offsetY ?? 0, -0.15, 0.15) * a4H;
+
+  const fx = clamp((a4W - fw) / 2 + frontOffsetX, 24, a4W - fw - 24);
+  const bx = clamp((a4W - bw) / 2 + backOffsetX, 24, a4W - bw - 24);
+
+  const fy = yTopDown
+    ? clamp(a4H * 0.3 - fh / 2 - frontOffsetY, 36, a4H / 2 - fh - 24)
+    : clamp(a4H * 0.68 - fh / 2 + frontOffsetY, a4H / 2 + 24, a4H - fh - 36);
+  const by = yTopDown
+    ? clamp(a4H * 0.68 - bh / 2 - backOffsetY, a4H / 2 + 24, a4H - bh - 36)
+    : clamp(a4H * 0.3 - bh / 2 + backOffsetY, 36, a4H / 2 - bh - 24);
+
+  return {
+    layoutFormat,
+    fx,
+    fy,
+    fw,
+    fh,
+    bx,
+    by,
+    bw,
+    bh,
+    guideLines: [{ x1: 40, y1: a4H / 2, x2: a4W - 40, y2: a4H / 2 }],
+  };
+}
+
 export type PaperSize = 'A4' | 'A3' | 'Legal' | 'Letter' | 'Photo4x6';
 export type ColorMode = 'bw' | 'color';
 export type DuplexMode = 'single' | 'double';

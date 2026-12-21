@@ -30,10 +30,11 @@ import {
   Printer,
   Sparkles,
 } from 'lucide-react';
-import { apiFetch, API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
 import { PdfPreviewCanvas } from '@/components/PdfPreviewCanvas';
 import { ImageCropEditor } from '@/components/ImageCropEditor';
+import { CardSheetPreviewCanvas } from '@/components/CardSheetPreviewCanvas';
 
 interface PublicShopDetail {
   id: string;
@@ -115,8 +116,6 @@ export default function ShopQrPage({
   const [showFrontCrop, setShowFrontCrop] = useState(true);
   const [showBackCrop, setShowBackCrop] = useState(true);
   const [aadhaarMasked, setAadhaarMasked] = useState(false);
-  const [aadhaarPreviewUrl, setAadhaarPreviewUrl] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
 
   const isDualSideCard =
     templateType === 'aadhaar' || templateType === 'id_card';
@@ -202,73 +201,6 @@ export default function ShopQrPage({
       setInspecting(false);
     }
   }
-
-  async function generateAadhaarPreview() {
-    if (!aadhaarFront || !aadhaarBack) return;
-    setPreviewLoading(true);
-    setSubmitError(null);
-    try {
-      const fd = new FormData();
-      fd.append('front', aadhaarFront);
-      fd.append('back', aadhaarBack);
-      fd.append(
-        'options',
-        JSON.stringify({
-          layoutFormat: cardLayoutFormat,
-          colorMode,
-          aadhaarMasked: templateType === 'aadhaar' && aadhaarMasked,
-          front: {
-            rotate: aadhaarFrontRotate,
-            offsetX: aadhaarFrontOffsetX,
-            offsetY: aadhaarFrontOffsetY,
-            crop: aadhaarFrontCrop,
-          },
-          back: {
-            rotate: aadhaarBackRotate,
-            offsetX: aadhaarBackOffsetX,
-            offsetY: aadhaarBackOffsetY,
-            crop: aadhaarBackCrop,
-          },
-        }),
-      );
-      const res = await apiFetch<{ previewDataUrl: string }>(
-        '/documents/aadhaar-preview',
-        {
-          method: 'POST',
-          body: fd,
-        },
-      );
-      setAadhaarPreviewUrl(res.previewDataUrl);
-    } catch (err) {
-      setSubmitError(
-        err instanceof Error ? err.message : 'Failed to build A4 card preview.',
-      );
-    } finally {
-      setPreviewLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (isDualSideCard && aadhaarFront && aadhaarBack) {
-      generateAadhaarPreview();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    templateType,
-    cardLayoutFormat,
-    aadhaarFront,
-    aadhaarBack,
-    aadhaarFrontRotate,
-    aadhaarBackRotate,
-    aadhaarFrontOffsetX,
-    aadhaarBackOffsetX,
-    aadhaarFrontOffsetY,
-    aadhaarBackOffsetY,
-    aadhaarFrontCrop,
-    aadhaarBackCrop,
-    aadhaarMasked,
-    colorMode,
-  ]);
 
   const priceSummary = useMemo(() => {
     if (!shop) return null;
@@ -962,20 +894,24 @@ export default function ShopQrPage({
 
                 <div className="mt-4">
                   <p className="text-xs font-semibold text-slate-700">
-                    A4 Sheet Live Preview (Exact Print Output)
+                    A4 Sheet Live Preview (Instant Exact Print Output)
                   </p>
-                  {previewLoading ? (
-                    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
-                      Generating proportional A4 layout preview...
-                    </div>
-                  ) : aadhaarPreviewUrl ? (
-                    <div className="mt-2 flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-4">
-                      <img
-                        src={aadhaarPreviewUrl}
-                        alt="Card A4 Sheet Preview"
-                        className="max-h-96 rounded border border-slate-300 bg-white shadow-sm"
-                      />
-                    </div>
+                  {aadhaarFront && aadhaarBack ? (
+                    <CardSheetPreviewCanvas
+                      frontFile={aadhaarFront}
+                      backFile={aadhaarBack}
+                      frontRotate={aadhaarFrontRotate}
+                      backRotate={aadhaarBackRotate}
+                      frontCrop={aadhaarFrontCrop}
+                      backCrop={aadhaarBackCrop}
+                      frontOffsetX={aadhaarFrontOffsetX}
+                      frontOffsetY={aadhaarFrontOffsetY}
+                      backOffsetX={aadhaarBackOffsetX}
+                      backOffsetY={aadhaarBackOffsetY}
+                      layoutFormat={cardLayoutFormat}
+                      colorMode={colorMode}
+                      aadhaarMasked={templateType === 'aadhaar' && aadhaarMasked}
+                    />
                   ) : (
                     <div className="mt-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
                       Upload both front and back images to preview your A4 sheet.
