@@ -165,6 +165,11 @@ export function OrderDetailModal({
                             Aadhaar A4
                           </span>
                         )}
+                        {item.template_type === 'id_card' && (
+                          <span className="ml-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                            ID Card A4
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-slate-600">
                         {item.effective_pages} pg • {item.copies} copy •{' '}

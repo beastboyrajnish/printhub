@@ -114,12 +114,16 @@ export class OrdersService {
     const pricingConfig = this.shops.formatPricingRow(pricingRes.rows[0]);
 
     const templateType: TemplateType = payload.templateType || 'normal';
+    const isDualSideCard =
+      templateType === 'aadhaar' || templateType === 'id_card';
     const copies = Math.max(1, Math.min(500, Number(payload.copies || 1)));
-    const paperSize: PaperSize =
-      templateType === 'aadhaar' ? 'A4' : payload.paperSize || 'A4';
+    const paperSize: PaperSize = isDualSideCard
+      ? 'A4'
+      : payload.paperSize || 'A4';
     const colorMode: ColorMode = payload.colorMode || 'bw';
-    const duplex: DuplexMode =
-      templateType === 'aadhaar' ? 'single' : payload.duplex || 'single';
+    const duplex: DuplexMode = isDualSideCard
+      ? 'single'
+      : payload.duplex || 'single';
 
     let printReadyPdf: Buffer;
     let sourcePageCount = 1;
@@ -133,12 +137,12 @@ export class OrdersService {
       isSensitiveAadhaar: boolean;
     }> = [];
 
-    if (templateType === 'aadhaar') {
+    if (isDualSideCard) {
       const front = files.aadhaarFront?.[0];
       const back = files.aadhaarBack?.[0];
       if (!front || !back) {
         throw new BadRequestException(
-          'Aadhaar preset requires both Front and Back images.',
+          `${templateType === 'aadhaar' ? 'Aadhaar' : 'ID Card'} preset requires both Front and Back images.`,
         );
       }
       const frontMeta = await this.documents.inspectUploadedFile(
@@ -158,27 +162,35 @@ export class OrdersService {
         backMime: backMeta.mimeType,
         options: {
           ...payload.aadhaarOptions,
+          aadhaarMasked:
+            templateType === 'aadhaar' &&
+            Boolean(payload.aadhaarOptions?.aadhaarMasked),
           colorMode,
         },
       });
       printReadyPdf = built.pdfBuffer;
       sourcePageCount = 1;
       effectivePages = 1;
-      displayName = 'Aadhaar Card (A4 Front & Back)';
+      displayName =
+        templateType === 'aadhaar'
+          ? 'Aadhaar Card (A4 Front & Back)'
+          : 'College / Office ID Card (A4 Front & Back)';
       storedSourceFiles.push(
         {
           role: 'aadhaar_front',
           buffer: front.buffer,
           mimeType: frontMeta.mimeType,
-          originalName: 'aadhaar-front',
-          isSensitiveAadhaar: true,
+          originalName:
+            templateType === 'aadhaar' ? 'aadhaar-front' : 'id-card-front',
+          isSensitiveAadhaar: templateType === 'aadhaar',
         },
         {
           role: 'aadhaar_back',
           buffer: back.buffer,
           mimeType: backMeta.mimeType,
-          originalName: 'aadhaar-back',
-          isSensitiveAadhaar: true,
+          originalName:
+            templateType === 'aadhaar' ? 'aadhaar-back' : 'id-card-back',
+          isSensitiveAadhaar: templateType === 'aadhaar',
         },
       );
     } else {

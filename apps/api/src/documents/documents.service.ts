@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { PDFDocument, degrees, rgb } from 'pdf-lib';
 import sharp from 'sharp';
-import { PaperSize, ColorMode } from '@printhub/shared';
+import { PaperSize, ColorMode, CardLayoutFormat } from '@printhub/shared';
 import { getEnvConfig } from '../common/config/env';
 import { MalwareScannerService } from '../security/malware-scanner.service';
 import { StorageService } from '../security/storage.service';
@@ -30,6 +30,7 @@ export interface AadhaarSideTransform {
 }
 
 export interface AadhaarLayoutOptions {
+  layoutFormat?: CardLayoutFormat;
   front?: AadhaarSideTransform;
   back?: AadhaarSideTransform;
   aadhaarMasked?: boolean;
@@ -201,13 +202,20 @@ export class DocumentsService {
     const imgW = meta.width || 1000;
     const imgH = meta.height || 630;
 
-    if (
+    const hasMeaningfulCrop =
       options.crop &&
       options.crop.width > 0.05 &&
-      options.crop.height > 0.05
-    ) {
-      const left = Math.max(0, Math.min(imgW - 10, Math.round(options.crop.x * imgW)));
-      const top = Math.max(0, Math.min(imgH - 10, Math.round(options.crop.y * imgH)));
+      options.crop.height > 0.05 &&
+      (options.crop.x > 0.002 ||
+        options.crop.y > 0.002 ||
+        options.crop.width < 0.998 ||
+        options.crop.height < 0.998);
+
+    if (hasMeaningfulCrop && options.crop) {
+      const normX = Math.max(0, Math.min(0.95, options.crop.x));
+      const normY = Math.max(0, Math.min(0.95, options.crop.y));
+      const left = Math.max(0, Math.min(imgW - 10, Math.round(normX * imgW)));
+      const top = Math.max(0, Math.min(imgH - 10, Math.round(normY * imgH)));
       const width = Math.max(
         10,
         Math.min(imgW - left, Math.round(options.crop.width * imgW)),
@@ -333,9 +341,130 @@ export class DocumentsService {
   }
 
   /**
-   * Mandatory Aadhaar Front + Back single A4 sheet generator.
-   * Preserves natural proportions (never stretches), supports crop/rotate/reposition,
-   * and burns optional Aadhaar number masking into rasterized layers before embedding.
+   * Computes proportional Front & Back A4 placement for both top-down SVG/image preview
+   * and bottom-up PDF-lib page coordinates so preview and print match identically.
+   */
+  private computeCardSheetPlacement(params: {
+    a4W: number;
+    a4H: number;
+    frontW: number;
+    frontH: number;
+    backW: number;
+    backH: number;
+    opts: AadhaarLayoutOptions;
+    yTopDown: boolean;
+  }) {
+    const { a4W, a4H, frontW, frontH, backW, backH, opts, yTopDown } = params;
+    const layoutFormat: CardLayoutFormat = opts.layoutFormat || 'side_by_side';
+    const clamp = (val: number, min: number, max: number) =>
+      Math.max(min, Math.min(max, val));
+
+    if (layoutFormat === 'side_by_side') {
+      const maxCardW = 256;
+      const maxCardH = 190;
+      const frontScale = Math.min(maxCardW / frontW, maxCardH / frontH);
+      const backScale = Math.min(maxCardW / backW, maxCardH / backH);
+      const fw = frontW * frontScale;
+      const fh = frontH * frontScale;
+      const bw = backW * backScale;
+      const bh = backH * backScale;
+
+      const frontOffsetX = clamp(opts.front?.offsetX ?? 0, -0.12, 0.12) * a4W;
+      const frontOffsetY = clamp(opts.front?.offsetY ?? 0, -0.12, 0.12) * a4H;
+      const backOffsetX = clamp(opts.back?.offsetX ?? 0, -0.12, 0.12) * a4W;
+      const backOffsetY = clamp(opts.back?.offsetY ?? 0, -0.12, 0.12) * a4H;
+
+      const halfW = a4W / 2;
+      const fx = clamp((halfW - fw) / 2 + 6 + frontOffsetX, 20, halfW - fw - 10);
+      const bx = clamp(
+        halfW + (halfW - bw) / 2 - 6 + backOffsetX,
+        halfW + 10,
+        a4W - bw - 20,
+      );
+
+      // Anchor row cleanly at the top region of the A4 page (like sketch: [Front] [Back])
+      const slotCenterFromTop = 165;
+      const fy = yTopDown
+        ? clamp(slotCenterFromTop - fh / 2 - frontOffsetY, 32, a4H - fh - 32)
+        : clamp(a4H - slotCenterFromTop - fh / 2 + frontOffsetY, 32, a4H - fh - 32);
+      const by = yTopDown
+        ? clamp(slotCenterFromTop - bh / 2 - backOffsetY, 32, a4H - bh - 32)
+        : clamp(a4H - slotCenterFromTop - bh / 2 + backOffsetY, 32, a4H - bh - 32);
+
+      const cutLineY = yTopDown
+        ? Math.min(a4H - 40, Math.max(fy + fh, by + bh) + 26)
+        : Math.max(40, Math.min(fy, by) - 26);
+
+      return {
+        layoutFormat,
+        fx,
+        fy,
+        fw,
+        fh,
+        bx,
+        by,
+        bw,
+        bh,
+        guideLines: [
+          {
+            x1: halfW,
+            y1: yTopDown ? 24 : a4H - 24,
+            x2: halfW,
+            y2: cutLineY,
+          },
+          {
+            x1: 20,
+            y1: cutLineY,
+            x2: a4W - 20,
+            y2: cutLineY,
+          },
+        ],
+      };
+    }
+
+    // Classic stacked layout (Top / Bottom halves)
+    const maxCardW = 360;
+    const maxCardH = 240;
+    const frontScale = Math.min(maxCardW / frontW, maxCardH / frontH);
+    const backScale = Math.min(maxCardW / backW, maxCardH / backH);
+    const fw = frontW * frontScale;
+    const fh = frontH * frontScale;
+    const bw = backW * backScale;
+    const bh = backH * backScale;
+
+    const frontOffsetX = clamp(opts.front?.offsetX ?? 0, -0.2, 0.2) * a4W;
+    const frontOffsetY = clamp(opts.front?.offsetY ?? 0, -0.15, 0.15) * a4H;
+    const backOffsetX = clamp(opts.back?.offsetX ?? 0, -0.2, 0.2) * a4W;
+    const backOffsetY = clamp(opts.back?.offsetY ?? 0, -0.15, 0.15) * a4H;
+
+    const fx = clamp((a4W - fw) / 2 + frontOffsetX, 24, a4W - fw - 24);
+    const bx = clamp((a4W - bw) / 2 + backOffsetX, 24, a4W - bw - 24);
+
+    const fy = yTopDown
+      ? clamp(a4H * 0.3 - fh / 2 - frontOffsetY, 36, a4H / 2 - fh - 24)
+      : clamp(a4H * 0.68 - fh / 2 + frontOffsetY, a4H / 2 + 24, a4H - fh - 36);
+    const by = yTopDown
+      ? clamp(a4H * 0.68 - bh / 2 - backOffsetY, a4H / 2 + 24, a4H - bh - 36)
+      : clamp(a4H * 0.3 - bh / 2 + backOffsetY, 36, a4H / 2 - bh - 24);
+
+    return {
+      layoutFormat,
+      fx,
+      fy,
+      fw,
+      fh,
+      bx,
+      by,
+      bw,
+      bh,
+      guideLines: [{ x1: 40, y1: a4H / 2, x2: a4W - 40, y2: a4H / 2 }],
+    };
+  }
+
+  /**
+   * Dual-side Card (Aadhaar / College ID) single A4 sheet generator.
+   * Preserves natural proportions (never stretches), supports side-by-side & top-bottom formats,
+   * crop/rotate/reposition, and burns optional Aadhaar masking into rasterized layers.
    */
   async buildAadhaarA4PrintReadyPdf(params: {
     frontBuffer: Buffer;
@@ -349,7 +478,7 @@ export class DocumentsService {
       params.backMime === 'application/pdf'
     ) {
       throw new BadRequestException(
-        'Please upload JPG or PNG images (or camera photos) for Aadhaar Front and Back sides.',
+        'Please upload JPG or PNG images (or camera photos) for Front and Back sides.',
       );
     }
 
@@ -378,7 +507,6 @@ export class DocumentsService {
     const doc = await PDFDocument.create();
     const page = doc.addPage([a4W, a4H]);
 
-    // White background
     page.drawRectangle({
       x: 0,
       y: 0,
@@ -390,98 +518,63 @@ export class DocumentsService {
     const embeddedFront = await doc.embedPng(frontImg.pngBuffer);
     const embeddedBack = await doc.embedPng(backImg.pngBuffer);
 
-    // Target box per card half: legible standard Aadhaar print size while strictly preserving aspect ratio
-    const maxCardW = 360; // ~12.7 cm max width for clear legibility
-    const maxCardH = 240; // ~8.5 cm max height
+    const layout = this.computeCardSheetPlacement({
+      a4W,
+      a4H,
+      frontW: frontImg.width,
+      frontH: frontImg.height,
+      backW: backImg.width,
+      backH: backImg.height,
+      opts,
+      yTopDown: false,
+    });
 
-    const frontScale = Math.min(
-      maxCardW / frontImg.width,
-      maxCardH / frontImg.height,
-    );
-    const frontDrawW = frontImg.width * frontScale;
-    const frontDrawH = frontImg.height * frontScale;
-
-    const backScale = Math.min(
-      maxCardW / backImg.width,
-      maxCardH / backImg.height,
-    );
-    const backDrawW = backImg.width * backScale;
-    const backDrawH = backImg.height * backScale;
-
-    const clampOffset = (val: number | undefined, min: number, max: number) =>
-      Math.max(min, Math.min(max, val ?? 0));
-
-    const frontOffsetX = clampOffset(opts.front?.offsetX, -0.2, 0.2) * a4W;
-    const frontOffsetY = clampOffset(opts.front?.offsetY, -0.15, 0.15) * a4H;
-    const backOffsetX = clampOffset(opts.back?.offsetX, -0.2, 0.2) * a4W;
-    const backOffsetY = clampOffset(opts.back?.offsetY, -0.15, 0.15) * a4H;
-
-    // Upper slot centered around 68% of A4 height
-    const frontX = Math.max(
-      24,
-      Math.min(a4W - frontDrawW - 24, (a4W - frontDrawW) / 2 + frontOffsetX),
-    );
-    const frontY = Math.max(
-      a4H / 2 + 24,
-      Math.min(a4H - frontDrawH - 36, a4H * 0.68 - frontDrawH / 2 + frontOffsetY),
-    );
-
-    // Lower slot centered around 30% of A4 height
-    const backX = Math.max(
-      24,
-      Math.min(a4W - backDrawW - 24, (a4W - backDrawW) / 2 + backOffsetX),
-    );
-    const backY = Math.max(
-      36,
-      Math.min(a4H / 2 - backDrawH - 24, a4H * 0.30 - backDrawH / 2 + backOffsetY),
-    );
-
-    // Subtle cut guides
     page.drawRectangle({
-      x: frontX - 4,
-      y: frontY - 4,
-      width: frontDrawW + 8,
-      height: frontDrawH + 8,
+      x: layout.fx - 4,
+      y: layout.fy - 4,
+      width: layout.fw + 8,
+      height: layout.fh + 8,
       borderColor: rgb(0.8, 0.84, 0.9),
       borderWidth: 0.75,
     });
     page.drawImage(embeddedFront, {
-      x: frontX,
-      y: frontY,
-      width: frontDrawW,
-      height: frontDrawH,
+      x: layout.fx,
+      y: layout.fy,
+      width: layout.fw,
+      height: layout.fh,
     });
 
     page.drawRectangle({
-      x: backX - 4,
-      y: backY - 4,
-      width: backDrawW + 8,
-      height: backDrawH + 8,
+      x: layout.bx - 4,
+      y: layout.by - 4,
+      width: layout.bw + 8,
+      height: layout.bh + 8,
       borderColor: rgb(0.8, 0.84, 0.9),
       borderWidth: 0.75,
     });
     page.drawImage(embeddedBack, {
-      x: backX,
-      y: backY,
-      width: backDrawW,
-      height: backDrawH,
+      x: layout.bx,
+      y: layout.by,
+      width: layout.bw,
+      height: layout.bh,
     });
 
-    // Center fold/cut line
-    page.drawLine({
-      start: { x: 40, y: a4H / 2 },
-      end: { x: a4W - 40, y: a4H / 2 },
-      thickness: 0.5,
-      color: rgb(0.82, 0.85, 0.9),
-      dashArray: [4, 4],
-    });
+    for (const line of layout.guideLines) {
+      page.drawLine({
+        start: { x: line.x1, y: line.y1 },
+        end: { x: line.x2, y: line.y2 },
+        thickness: 0.5,
+        color: rgb(0.82, 0.85, 0.9),
+        dashArray: [4, 4],
+      });
+    }
 
     const bytes = await doc.save();
     return { pdfBuffer: Buffer.from(bytes) };
   }
 
   /**
-   * Renders a clean SVG+image preview data URL for the Aadhaar A4 sheet so customers
+   * Renders a clean composite preview data URL for the A4 card sheet so customers
    * see the exact proportional arrangement before submitting.
    */
   async buildAadhaarA4PreviewSvg(params: {
@@ -491,6 +584,15 @@ export class DocumentsService {
     backMime: string;
     options?: AadhaarLayoutOptions;
   }): Promise<{ previewDataUrl: string }> {
+    if (
+      params.frontMime === 'application/pdf' ||
+      params.backMime === 'application/pdf'
+    ) {
+      throw new BadRequestException(
+        'Please upload JPG or PNG images (or camera photos) for Front and Back sides.',
+      );
+    }
+
     const opts = params.options || {};
     const grayscale = opts.colorMode === 'bw';
 
@@ -512,31 +614,25 @@ export class DocumentsService {
 
     const a4W = 595;
     const a4H = 842;
-    const maxCardW = 360;
-    const maxCardH = 240;
+    const layout = this.computeCardSheetPlacement({
+      a4W,
+      a4H,
+      frontW: frontImg.width,
+      frontH: frontImg.height,
+      backW: backImg.width,
+      backH: backImg.height,
+      opts,
+      yTopDown: true,
+    });
 
-    const frontScale = Math.min(maxCardW / frontImg.width, maxCardH / frontImg.height);
-    const fw = Math.round(frontImg.width * frontScale);
-    const fh = Math.round(frontImg.height * frontScale);
-
-    const backScale = Math.min(maxCardW / backImg.width, maxCardH / backImg.height);
-    const bw = Math.round(backImg.width * backScale);
-    const bh = Math.round(backImg.height * backScale);
-
-    const clampOffset = (val: number | undefined, min: number, max: number) =>
-      Math.max(min, Math.min(max, val ?? 0));
-
-    const frontOffsetX = clampOffset(opts.front?.offsetX, -0.2, 0.2) * a4W;
-    const frontOffsetY = clampOffset(opts.front?.offsetY, -0.15, 0.15) * a4H;
-    const backOffsetX = clampOffset(opts.back?.offsetX, -0.2, 0.2) * a4W;
-    const backOffsetY = clampOffset(opts.back?.offsetY, -0.15, 0.15) * a4H;
-
-    // SVG Y goes top-down, PDF Y goes bottom-up, so invert offsetY for SVG
-    const fx = Math.round(Math.max(24, Math.min(a4W - fw - 24, (a4W - fw) / 2 + frontOffsetX)));
-    const fy = Math.round(Math.max(36, Math.min(a4H / 2 - fh - 24, a4H * 0.30 - fh / 2 - frontOffsetY)));
-
-    const bx = Math.round(Math.max(24, Math.min(a4W - bw - 24, (a4W - bw) / 2 + backOffsetX)));
-    const by = Math.round(Math.max(a4H / 2 + 24, Math.min(a4H - bh - 36, a4H * 0.68 - bh / 2 - backOffsetY)));
+    const fx = Math.round(layout.fx);
+    const fy = Math.round(layout.fy);
+    const fw = Math.max(10, Math.round(layout.fw));
+    const fh = Math.max(10, Math.round(layout.fh));
+    const bx = Math.round(layout.bx);
+    const by = Math.round(layout.by);
+    const bw = Math.max(10, Math.round(layout.bw));
+    const bh = Math.max(10, Math.round(layout.bh));
 
     const frontThumb = await sharp(frontImg.pngBuffer)
       .resize({ width: Math.min(800, frontImg.width) })
@@ -546,6 +642,13 @@ export class DocumentsService {
       .resize({ width: Math.min(800, backImg.width) })
       .jpeg({ quality: 82 })
       .toBuffer();
+
+    const linesSvg = layout.guideLines
+      .map(
+        (l) =>
+          `<line x1="${Math.round(l.x1)}" y1="${Math.round(l.y1)}" x2="${Math.round(l.x2)}" y2="${Math.round(l.y2)}" stroke="#CBD5E1" stroke-dasharray="6,6" stroke-width="1"/>`,
+      )
+      .join('');
 
     const composite = await sharp({
       create: {
@@ -571,7 +674,7 @@ export class DocumentsService {
             `<svg width="${a4W}" height="${a4H}">
               <rect x="${fx - 3}" y="${fy - 3}" width="${fw + 6}" height="${fh + 6}" fill="none" stroke="#CBD5E1" stroke-width="1"/>
               <rect x="${bx - 3}" y="${by - 3}" width="${bw + 6}" height="${bh + 6}" fill="none" stroke="#CBD5E1" stroke-width="1"/>
-              <line x1="40" y1="${a4H / 2}" x2="${a4W - 40}" y2="${a4H / 2}" stroke="#CBD5E1" stroke-dasharray="6,6" stroke-width="1"/>
+              ${linesSvg}
             </svg>`,
           ),
           left: 0,

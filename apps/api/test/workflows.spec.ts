@@ -221,6 +221,96 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .expect(200);
       expect(postPrintTrack.body.privacy.allFilesDeleted).toBe(true);
     });
+
+    it('generates side-by-side top preview, submits College ID Card order, and supports image crop', async () => {
+      const sidePrev = await request(app.getHttpServer())
+        .post('/documents/aadhaar-preview')
+        .attach('front', samplePng, {
+          filename: 'id-front.png',
+          contentType: 'image/png',
+        })
+        .attach('back', samplePng, {
+          filename: 'id-back.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'options',
+          JSON.stringify({
+            layoutFormat: 'side_by_side',
+            colorMode: 'color',
+            front: {
+              rotate: 90,
+              crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+              offsetX: 0.02,
+              offsetY: -0.02,
+            },
+            back: {
+              rotate: 0,
+              crop: { x: 0.05, y: 0.05, width: 0.9, height: 0.9 },
+            },
+          }),
+        )
+        .expect(201);
+
+      expect(sidePrev.body.previewDataUrl).toContain('data:image/png;base64,');
+
+      const idOrderRes = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('aadhaarFront', samplePng, {
+          filename: 'college-id-front.png',
+          contentType: 'image/png',
+        })
+        .attach('aadhaarBack', samplePng, {
+          filename: 'college-id-back.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'College Student ID',
+            templateType: 'id_card',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'color',
+            duplex: 'single',
+            aadhaarOptions: {
+              layoutFormat: 'side_by_side',
+              colorMode: 'color',
+              front: { crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } },
+              back: { crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } },
+            },
+            paymentMethod: 'cash',
+          }),
+        )
+        .expect(201);
+
+      // 1 color page (₹10) + id_card template surcharge (₹25) = ₹35
+      expect(idOrderRes.body.totalAmount).toBe(35);
+
+      const croppedDocRes = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('document', samplePng, {
+          filename: 'cropped-doc.png',
+          contentType: 'image/png',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'Cropped Image Test',
+            templateType: 'normal',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            rotations: { 1: 90 },
+            cropData: { x: 0.1, y: 0.15, width: 0.75, height: 0.7 },
+            paymentMethod: 'cash',
+          }),
+        )
+        .expect(201);
+
+      expect(croppedDocRes.body.totalAmount).toBe(2);
+    });
   });
 
   describe('2. Shopkeeper Registration (15-Day Trial), Pricing, Rejection/Refund & RBAC Isolation', () => {

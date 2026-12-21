@@ -56,6 +56,8 @@ export type TemplateType =
   | 'id_card'
   | 'passport_photo';
 
+export type CardLayoutFormat = 'side_by_side' | 'top_bottom';
+
 export type PaperSize = 'A4' | 'A3' | 'Legal' | 'Letter' | 'Photo4x6';
 export type ColorMode = 'bw' | 'color';
 export type DuplexMode = 'single' | 'double';
@@ -310,7 +312,7 @@ export const QUICK_PRINT_TEMPLATES: QuickPrintTemplateMeta[] = [
   {
     type: 'aadhaar',
     title: 'Aadhaar Card Print (Front + Back)',
-    subtitle: 'Auto-arranged on single A4 sheet with privacy masking & auto-delete',
+    subtitle: 'Side-by-side or stacked on A4 with privacy masking & auto-delete',
     status: 'active',
     defaultPaperSize: 'A4',
     defaultColorMode: 'color',
@@ -328,11 +330,11 @@ export const QUICK_PRINT_TEMPLATES: QuickPrintTemplateMeta[] = [
   {
     type: 'id_card',
     title: 'College / Office ID Card',
-    subtitle: 'Dual-side CR80 scale card layout on A4',
-    status: 'coming_soon',
+    subtitle: 'Front & Back arranged side-by-side or stacked on single A4 sheet',
+    status: 'active',
     defaultPaperSize: 'A4',
     defaultColorMode: 'color',
-    recommendedNotes: 'Future-ready template slot for student & staff IDs.',
+    recommendedNotes: 'Ideal for college, university, and office ID cards.',
   },
   {
     type: 'passport_photo',

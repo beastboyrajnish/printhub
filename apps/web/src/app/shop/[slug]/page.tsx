@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   calculateOrderPricing,
+  CardLayoutFormat,
   ColorMode,
   DuplexMode,
   PaperSize,
@@ -32,6 +33,7 @@ import {
 import { apiFetch, API_URL } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
 import { PdfPreviewCanvas } from '@/components/PdfPreviewCanvas';
+import { ImageCropEditor } from '@/components/ImageCropEditor';
 
 interface PublicShopDetail {
   id: string;
@@ -87,11 +89,15 @@ export default function ShopQrPage({
   const [imgCrop, setImgCrop] = useState({ x: 0, y: 0, width: 1, height: 1 });
   const [showCropControls, setShowCropControls] = useState(false);
 
-  // Aadhaar Mandatory Preset state
+  // Dual-side Card (Aadhaar & College/Office ID) state
+  const [cardLayoutFormat, setCardLayoutFormat] =
+    useState<CardLayoutFormat>('side_by_side');
   const [aadhaarFront, setAadhaarFront] = useState<File | null>(null);
   const [aadhaarBack, setAadhaarBack] = useState<File | null>(null);
   const [aadhaarFrontRotate, setAadhaarFrontRotate] = useState(0);
   const [aadhaarBackRotate, setAadhaarBackRotate] = useState(0);
+  const [aadhaarFrontOffsetX, setAadhaarFrontOffsetX] = useState(0);
+  const [aadhaarBackOffsetX, setAadhaarBackOffsetX] = useState(0);
   const [aadhaarFrontOffsetY, setAadhaarFrontOffsetY] = useState(0);
   const [aadhaarBackOffsetY, setAadhaarBackOffsetY] = useState(0);
   const [aadhaarFrontCrop, setAadhaarFrontCrop] = useState({
@@ -106,9 +112,14 @@ export default function ShopQrPage({
     width: 1,
     height: 1,
   });
+  const [showFrontCrop, setShowFrontCrop] = useState(true);
+  const [showBackCrop, setShowBackCrop] = useState(true);
   const [aadhaarMasked, setAadhaarMasked] = useState(false);
   const [aadhaarPreviewUrl, setAadhaarPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+
+  const isDualSideCard =
+    templateType === 'aadhaar' || templateType === 'id_card';
 
   // Shared print preferences
   const [copies, setCopies] = useState(1);
@@ -203,15 +214,18 @@ export default function ShopQrPage({
       fd.append(
         'options',
         JSON.stringify({
+          layoutFormat: cardLayoutFormat,
           colorMode,
-          aadhaarMasked,
+          aadhaarMasked: templateType === 'aadhaar' && aadhaarMasked,
           front: {
             rotate: aadhaarFrontRotate,
+            offsetX: aadhaarFrontOffsetX,
             offsetY: aadhaarFrontOffsetY,
             crop: aadhaarFrontCrop,
           },
           back: {
             rotate: aadhaarBackRotate,
+            offsetX: aadhaarBackOffsetX,
             offsetY: aadhaarBackOffsetY,
             crop: aadhaarBackCrop,
           },
@@ -227,7 +241,7 @@ export default function ShopQrPage({
       setAadhaarPreviewUrl(res.previewDataUrl);
     } catch (err) {
       setSubmitError(
-        err instanceof Error ? err.message : 'Failed to build Aadhaar preview.',
+        err instanceof Error ? err.message : 'Failed to build A4 card preview.',
       );
     } finally {
       setPreviewLoading(false);
@@ -235,16 +249,19 @@ export default function ShopQrPage({
   }
 
   useEffect(() => {
-    if (templateType === 'aadhaar' && aadhaarFront && aadhaarBack) {
+    if (isDualSideCard && aadhaarFront && aadhaarBack) {
       generateAadhaarPreview();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     templateType,
+    cardLayoutFormat,
     aadhaarFront,
     aadhaarBack,
     aadhaarFrontRotate,
     aadhaarBackRotate,
+    aadhaarFrontOffsetX,
+    aadhaarBackOffsetX,
     aadhaarFrontOffsetY,
     aadhaarBackOffsetY,
     aadhaarFrontCrop,
@@ -255,24 +272,24 @@ export default function ShopQrPage({
 
   const priceSummary = useMemo(() => {
     if (!shop) return null;
-    const effectivePages =
-      templateType === 'aadhaar'
-        ? 1
-        : parseSelectedPageCount(selectedPages, docPageCount);
+    const effectivePages = isDualSideCard
+      ? 1
+      : parseSelectedPageCount(selectedPages, docPageCount);
     return calculateOrderPricing(shop.pricing, [
       {
         templateType,
-        pageCount: templateType === 'aadhaar' ? 1 : docPageCount,
+        pageCount: isDualSideCard ? 1 : docPageCount,
         selectedPageCount: effectivePages,
         copies,
-        paperSize: templateType === 'aadhaar' ? 'A4' : paperSize,
+        paperSize: isDualSideCard ? 'A4' : paperSize,
         colorMode,
-        duplex: templateType === 'aadhaar' ? 'single' : duplex,
+        duplex: isDualSideCard ? 'single' : duplex,
       },
     ]);
   }, [
     shop,
     templateType,
+    isDualSideCard,
     selectedPages,
     docPageCount,
     copies,
@@ -290,9 +307,9 @@ export default function ShopQrPage({
       setSubmitError('Please upload a PDF, JPG, or PNG document.');
       return;
     }
-    if (templateType === 'aadhaar' && (!aadhaarFront || !aadhaarBack)) {
+    if (isDualSideCard && (!aadhaarFront || !aadhaarBack)) {
       setSubmitError(
-        'Please upload both Front and Back images of your Aadhaar card.',
+        `Please upload both Front and Back images of your ${templateType === 'aadhaar' ? 'Aadhaar card' : 'ID card'}.`,
       );
       return;
     }
@@ -300,7 +317,7 @@ export default function ShopQrPage({
     setSubmitting(true);
     try {
       const fd = new FormData();
-      if (templateType === 'aadhaar') {
+      if (isDualSideCard) {
         fd.append('aadhaarFront', aadhaarFront!);
         fd.append('aadhaarBack', aadhaarBack!);
       } else {
@@ -314,30 +331,32 @@ export default function ShopQrPage({
           customerNote: customerNote.trim(),
           templateType,
           copies,
-          paperSize: templateType === 'aadhaar' ? 'A4' : paperSize,
+          paperSize: isDualSideCard ? 'A4' : paperSize,
           colorMode,
-          duplex: templateType === 'aadhaar' ? 'single' : duplex,
+          duplex: isDualSideCard ? 'single' : duplex,
           selectedPages,
           rotations,
           cropData: imgCrop,
           pageOrder,
-          aadhaarOptions:
-            templateType === 'aadhaar'
-              ? {
-                  aadhaarMasked,
-                  colorMode,
-                  front: {
-                    rotate: aadhaarFrontRotate,
-                    offsetY: aadhaarFrontOffsetY,
-                    crop: aadhaarFrontCrop,
-                  },
-                  back: {
-                    rotate: aadhaarBackRotate,
-                    offsetY: aadhaarBackOffsetY,
-                    crop: aadhaarBackCrop,
-                  },
-                }
-              : undefined,
+          aadhaarOptions: isDualSideCard
+            ? {
+                layoutFormat: cardLayoutFormat,
+                aadhaarMasked: templateType === 'aadhaar' && aadhaarMasked,
+                colorMode,
+                front: {
+                  rotate: aadhaarFrontRotate,
+                  offsetX: aadhaarFrontOffsetX,
+                  offsetY: aadhaarFrontOffsetY,
+                  crop: aadhaarFrontCrop,
+                },
+                back: {
+                  rotate: aadhaarBackRotate,
+                  offsetX: aadhaarBackOffsetX,
+                  offsetY: aadhaarBackOffsetY,
+                  crop: aadhaarBackCrop,
+                },
+              }
+            : undefined,
           paymentMethod,
         }),
       );
@@ -499,7 +518,9 @@ export default function ShopQrPage({
                         setTemplateType(tpl.type);
                         setPaperSize(tpl.defaultPaperSize);
                         setColorMode(tpl.defaultColorMode);
-                        if (tpl.type === 'aadhaar') setDuplex('single');
+                        if (tpl.type === 'aadhaar' || tpl.type === 'id_card') {
+                          setDuplex('single');
+                        }
                       }}
                       className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
                         isSelected
@@ -518,9 +539,9 @@ export default function ShopQrPage({
                             Future Ready
                           </span>
                         ) : (
-                          tpl.type === 'aadhaar' && (
+                          (tpl.type === 'aadhaar' || tpl.type === 'id_card') && (
                             <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                              ₹{shop.pricing.template_rates.aadhaar}
+                              ₹{shop.pricing.template_rates[tpl.type] ?? 20}
                             </span>
                           )
                         )}
@@ -613,11 +634,11 @@ export default function ShopQrPage({
                   </div>
                 )}
 
-                {docImagePreviewUrl && (
+                {docFile && docImagePreviewUrl && (
                   <div className="mt-5 space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-700">
-                        Image Preview
+                        Image Preview &amp; Interactive Crop
                       </span>
                       <div className="flex gap-2">
                         <button
@@ -635,117 +656,113 @@ export default function ShopQrPage({
                         <button
                           type="button"
                           onClick={() => setShowCropControls((v) => !v)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                            showCropControls
+                              ? 'border-blue-600 bg-blue-50 text-blue-700'
+                              : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                          }`}
                         >
-                          <Crop className="h-3.5 w-3.5" /> Crop
+                          <Crop className="h-3.5 w-3.5" /> {showCropControls ? 'Hide Crop' : 'Crop Image'}
                         </button>
                       </div>
                     </div>
-                    <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-4">
-                      <img
-                        src={docImagePreviewUrl}
-                        alt="Uploaded document preview"
-                        className="max-h-64 object-contain"
-                        style={{
-                          transform: `rotate(${rotations[1] || 0}deg)`,
-                          filter: colorMode === 'bw' ? 'grayscale(100%)' : 'none',
-                        }}
+                    {showCropControls ? (
+                      <ImageCropEditor
+                        file={docFile}
+                        rotate={rotations[1] || 0}
+                        crop={imgCrop}
+                        grayscale={colorMode === 'bw'}
+                        onChange={setImgCrop}
                       />
-                    </div>
-                    {showCropControls && (
-                      <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-4">
-                        <label>
-                          Left Trim ({Math.round(imgCrop.x * 100)}%)
-                          <input
-                            type="range"
-                            min={0}
-                            max={0.4}
-                            step={0.02}
-                            value={imgCrop.x}
-                            onChange={(e) => {
-                              const x = Number(e.target.value);
-                              setImgCrop((c) => ({
-                                ...c,
-                                x,
-                                width: Math.min(c.width, 1 - x),
-                              }));
-                            }}
-                            className="w-full"
-                          />
-                        </label>
-                        <label>
-                          Top Trim ({Math.round(imgCrop.y * 100)}%)
-                          <input
-                            type="range"
-                            min={0}
-                            max={0.4}
-                            step={0.02}
-                            value={imgCrop.y}
-                            onChange={(e) => {
-                              const y = Number(e.target.value);
-                              setImgCrop((c) => ({
-                                ...c,
-                                y,
-                                height: Math.min(c.height, 1 - y),
-                              }));
-                            }}
-                            className="w-full"
-                          />
-                        </label>
-                        <label>
-                          Width ({Math.round(imgCrop.width * 100)}%)
-                          <input
-                            type="range"
-                            min={0.3}
-                            max={1 - imgCrop.x}
-                            step={0.02}
-                            value={imgCrop.width}
-                            onChange={(e) =>
-                              setImgCrop((c) => ({
-                                ...c,
-                                width: Number(e.target.value),
-                              }))
-                            }
-                            className="w-full"
-                          />
-                        </label>
-                        <label>
-                          Height ({Math.round(imgCrop.height * 100)}%)
-                          <input
-                            type="range"
-                            min={0.3}
-                            max={1 - imgCrop.y}
-                            step={0.02}
-                            value={imgCrop.height}
-                            onChange={(e) =>
-                              setImgCrop((c) => ({
-                                ...c,
-                                height: Number(e.target.value),
-                              }))
-                            }
-                            className="w-full"
-                          />
-                        </label>
+                    ) : (
+                      <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-4">
+                        <img
+                          src={docImagePreviewUrl}
+                          alt="Uploaded document preview"
+                          className="max-h-64 object-contain"
+                          style={{
+                            transform: `rotate(${rotations[1] || 0}deg)`,
+                            filter: colorMode === 'bw' ? 'grayscale(100%)' : 'none',
+                          }}
+                        />
                       </div>
                     )}
                   </div>
                 )}
               </div>
             ) : (
-              /* Mandatory Aadhaar Card Front & Back A4 Preset */
+              /* Dual-side Aadhaar Card / College ID A4 Preset */
               <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
-                      1. Aadhaar Card Front & Back (Single A4 Sheet)
+                      {templateType === 'aadhaar'
+                        ? '1. Aadhaar Card Front & Back (Single A4 Sheet)'
+                        : '1. College / Office ID Card Front & Back (Single A4 Sheet)'}
                     </h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Both sides are arranged cleanly on one A4 sheet without stretching.
+                      Arrange both sides cleanly on one A4 sheet without stretching.
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                    <Lock className="h-3.5 w-3.5" /> Encrypted & Auto-Deleted
+                    <Lock className="h-3.5 w-3.5" /> Encrypted &amp; Auto-Deleted
                   </span>
+                </div>
+
+                {/* Layout Format Switcher (Side-by-Side Top vs Top & Bottom) */}
+                <div className="mt-4">
+                  <label className="block text-xs font-bold text-slate-700">
+                    A4 Sheet Layout Format
+                  </label>
+                  <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setCardLayoutFormat('side_by_side')}
+                      className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
+                        cardLayoutFormat === 'side_by_side'
+                          ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                          : 'border-slate-200 bg-white hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="flex h-12 w-10 shrink-0 flex-col justify-start rounded border border-slate-300 bg-white p-1">
+                        <div className="grid grid-cols-2 gap-0.5">
+                          <span className="h-3 rounded-[2px] bg-blue-600" />
+                          <span className="h-3 rounded-[2px] bg-blue-400" />
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          Side-by-Side (Top of A4)
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          [ Front Side ] [ Back Side ] side by side
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCardLayoutFormat('top_bottom')}
+                      className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
+                        cardLayoutFormat === 'top_bottom'
+                          ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                          : 'border-slate-200 bg-white hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="flex h-12 w-10 shrink-0 flex-col justify-center gap-1 rounded border border-slate-300 bg-white p-1">
+                        <span className="h-3 w-full rounded-[2px] bg-blue-600" />
+                        <span className="h-3 w-full rounded-[2px] bg-blue-400" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          Top &amp; Bottom (Stacked)
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          Front on top half, Back on bottom half
+                        </p>
+                      </div>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -757,61 +774,83 @@ export default function ShopQrPage({
                       type="file"
                       accept="image/jpeg,image/png"
                       capture="environment"
-                      onChange={(e) =>
-                        setAadhaarFront(e.target.files?.[0] || null)
-                      }
+                      onChange={(e) => {
+                        setAadhaarFront(e.target.files?.[0] || null);
+                        setAadhaarFrontCrop({ x: 0, y: 0, width: 1, height: 1 });
+                      }}
                       className="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
                     />
                     {aadhaarFront && (
-                      <div className="mt-3 space-y-2 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="text-emerald-700 font-medium truncate">
+                      <div className="mt-3 space-y-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-emerald-700 font-medium truncate max-w-[140px]">
                             {aadhaarFront.name}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAadhaarFrontRotate((r) => (r + 90) % 360)
-                            }
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-slate-700"
-                          >
-                            <RotateCw className="h-3 w-3" /> {aadhaarFrontRotate}°
-                          </button>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAadhaarFrontRotate((r) => (r + 90) % 360)
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-slate-700"
+                            >
+                              <RotateCw className="h-3 w-3" /> {aadhaarFrontRotate}°
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowFrontCrop((v) => !v)}
+                              className={`inline-flex items-center gap-1 rounded border px-2 py-1 ${
+                                showFrontCrop
+                                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                                  : 'border-slate-300 bg-white text-slate-700'
+                              }`}
+                            >
+                              <Crop className="h-3 w-3" /> Crop
+                            </button>
+                          </div>
                         </div>
-                        <label className="block">
-                          Reposition Vertical ({Math.round(aadhaarFrontOffsetY * 100)}%)
-                          <input
-                            type="range"
-                            min={-0.12}
-                            max={0.12}
-                            step={0.01}
-                            value={aadhaarFrontOffsetY}
-                            onChange={(e) =>
-                              setAadhaarFrontOffsetY(Number(e.target.value))
-                            }
-                            className="w-full"
+
+                        {showFrontCrop && (
+                          <ImageCropEditor
+                            file={aadhaarFront}
+                            rotate={aadhaarFrontRotate}
+                            crop={aadhaarFrontCrop}
+                            grayscale={colorMode === 'bw'}
+                            compact
+                            onChange={setAadhaarFrontCrop}
                           />
-                        </label>
-                        <label className="block">
-                          Edge Crop ({Math.round(aadhaarFrontCrop.x * 100)}%)
-                          <input
-                            type="range"
-                            min={0}
-                            max={0.15}
-                            step={0.01}
-                            value={aadhaarFrontCrop.x}
-                            onChange={(e) => {
-                              const pad = Number(e.target.value);
-                              setAadhaarFrontCrop({
-                                x: pad,
-                                y: pad,
-                                width: 1 - pad * 2,
-                                height: 1 - pad * 2,
-                              });
-                            }}
-                            className="w-full"
-                          />
-                        </label>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            Move Horizontal ({Math.round(aadhaarFrontOffsetX * 100)}%)
+                            <input
+                              type="range"
+                              min={-0.1}
+                              max={0.1}
+                              step={0.01}
+                              value={aadhaarFrontOffsetX}
+                              onChange={(e) =>
+                                setAadhaarFrontOffsetX(Number(e.target.value))
+                              }
+                              className="w-full"
+                            />
+                          </label>
+                          <label className="block">
+                            Move Vertical ({Math.round(aadhaarFrontOffsetY * 100)}%)
+                            <input
+                              type="range"
+                              min={-0.1}
+                              max={0.1}
+                              step={0.01}
+                              value={aadhaarFrontOffsetY}
+                              onChange={(e) =>
+                                setAadhaarFrontOffsetY(Number(e.target.value))
+                              }
+                              className="w-full"
+                            />
+                          </label>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -824,78 +863,102 @@ export default function ShopQrPage({
                       type="file"
                       accept="image/jpeg,image/png"
                       capture="environment"
-                      onChange={(e) =>
-                        setAadhaarBack(e.target.files?.[0] || null)
-                      }
+                      onChange={(e) => {
+                        setAadhaarBack(e.target.files?.[0] || null);
+                        setAadhaarBackCrop({ x: 0, y: 0, width: 1, height: 1 });
+                      }}
                       className="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
                     />
                     {aadhaarBack && (
-                      <div className="mt-3 space-y-2 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="text-emerald-700 font-medium truncate">
+                      <div className="mt-3 space-y-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-emerald-700 font-medium truncate max-w-[140px]">
                             {aadhaarBack.name}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAadhaarBackRotate((r) => (r + 90) % 360)
-                            }
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-slate-700"
-                          >
-                            <RotateCw className="h-3 w-3" /> {aadhaarBackRotate}°
-                          </button>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAadhaarBackRotate((r) => (r + 90) % 360)
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-slate-700"
+                            >
+                              <RotateCw className="h-3 w-3" /> {aadhaarBackRotate}°
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowBackCrop((v) => !v)}
+                              className={`inline-flex items-center gap-1 rounded border px-2 py-1 ${
+                                showBackCrop
+                                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                                  : 'border-slate-300 bg-white text-slate-700'
+                              }`}
+                            >
+                              <Crop className="h-3 w-3" /> Crop
+                            </button>
+                          </div>
                         </div>
-                        <label className="block">
-                          Reposition Vertical ({Math.round(aadhaarBackOffsetY * 100)}%)
-                          <input
-                            type="range"
-                            min={-0.12}
-                            max={0.12}
-                            step={0.01}
-                            value={aadhaarBackOffsetY}
-                            onChange={(e) =>
-                              setAadhaarBackOffsetY(Number(e.target.value))
-                            }
-                            className="w-full"
+
+                        {showBackCrop && (
+                          <ImageCropEditor
+                            file={aadhaarBack}
+                            rotate={aadhaarBackRotate}
+                            crop={aadhaarBackCrop}
+                            grayscale={colorMode === 'bw'}
+                            compact
+                            onChange={setAadhaarBackCrop}
                           />
-                        </label>
-                        <label className="block">
-                          Edge Crop ({Math.round(aadhaarBackCrop.x * 100)}%)
-                          <input
-                            type="range"
-                            min={0}
-                            max={0.15}
-                            step={0.01}
-                            value={aadhaarBackCrop.x}
-                            onChange={(e) => {
-                              const pad = Number(e.target.value);
-                              setAadhaarBackCrop({
-                                x: pad,
-                                y: pad,
-                                width: 1 - pad * 2,
-                                height: 1 - pad * 2,
-                              });
-                            }}
-                            className="w-full"
-                          />
-                        </label>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            Move Horizontal ({Math.round(aadhaarBackOffsetX * 100)}%)
+                            <input
+                              type="range"
+                              min={-0.1}
+                              max={0.1}
+                              step={0.01}
+                              value={aadhaarBackOffsetX}
+                              onChange={(e) =>
+                                setAadhaarBackOffsetX(Number(e.target.value))
+                              }
+                              className="w-full"
+                            />
+                          </label>
+                          <label className="block">
+                            Move Vertical ({Math.round(aadhaarBackOffsetY * 100)}%)
+                            <input
+                              type="range"
+                              min={-0.1}
+                              max={0.1}
+                              step={0.01}
+                              value={aadhaarBackOffsetY}
+                              onChange={(e) =>
+                                setAadhaarBackOffsetY(Number(e.target.value))
+                              }
+                              className="w-full"
+                            />
+                          </label>
+                        </div>
                       </div>
                     )}
                   </div>
                 </div>
 
-                <label className="mt-4 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={aadhaarMasked}
-                    onChange={(e) => setAadhaarMasked(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                  />
-                  <span>
-                    <strong>Mask Aadhaar Number (Masked Aadhaar Mode)</strong> —
-                    covers the first 8 digits directly inside the printed image
-                  </span>
-                </label>
+                {templateType === 'aadhaar' && (
+                  <label className="mt-4 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={aadhaarMasked}
+                      onChange={(e) => setAadhaarMasked(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>
+                      <strong>Mask Aadhaar Number (Masked Aadhaar Mode)</strong> —
+                      covers the first 8 digits directly inside the printed image
+                    </span>
+                  </label>
+                )}
 
                 <div className="mt-4">
                   <p className="text-xs font-semibold text-slate-700">
@@ -909,7 +972,7 @@ export default function ShopQrPage({
                     <div className="mt-2 flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-4">
                       <img
                         src={aadhaarPreviewUrl}
-                        alt="Aadhaar A4 Sheet Preview"
+                        alt="Card A4 Sheet Preview"
                         className="max-h-96 rounded border border-slate-300 bg-white shadow-sm"
                       />
                     </div>
@@ -921,9 +984,9 @@ export default function ShopQrPage({
                 </div>
 
                 <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-                  <strong>Privacy Policy:</strong> Aadhaar uploads are encrypted
-                  with AES-256-GCM, never exposed on public URLs or logs, and
-                  deleted immediately after printing (or within 30 minutes fallback).
+                  <strong>Privacy Policy:</strong> Card uploads are encrypted with
+                  AES-256-GCM, never exposed on public URLs or logs, and deleted
+                  immediately after printing (or within 30 minutes fallback).
                 </div>
               </div>
             )}
@@ -956,8 +1019,8 @@ export default function ShopQrPage({
                     Paper Size
                   </label>
                   <select
-                    value={templateType === 'aadhaar' ? 'A4' : paperSize}
-                    disabled={templateType === 'aadhaar'}
+                    value={isDualSideCard ? 'A4' : paperSize}
+                    disabled={isDualSideCard}
                     onChange={(e) => setPaperSize(e.target.value as PaperSize)}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
                   >
@@ -988,8 +1051,8 @@ export default function ShopQrPage({
                     Sides
                   </label>
                   <select
-                    value={templateType === 'aadhaar' ? 'single' : duplex}
-                    disabled={templateType === 'aadhaar'}
+                    value={isDualSideCard ? 'single' : duplex}
+                    disabled={isDualSideCard}
                     onChange={(e) => setDuplex(e.target.value as DuplexMode)}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
                   >
