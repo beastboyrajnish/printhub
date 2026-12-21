@@ -1045,7 +1045,7 @@ export default function ShopQrPage({
                     type="text"
                     value={customerLabel}
                     onChange={(e) => setCustomerLabel(e.target.value)}
-                    placeholder="e.g. Rahul (CSE 3rd Yr)"
+                    placeholder="Rajnish ( EE 3rd Yr )"
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -1057,7 +1057,7 @@ export default function ShopQrPage({
                     type="text"
                     value={customerNote}
                     onChange={(e) => setCustomerNote(e.target.value)}
-                    placeholder="e.g. Spiral bind if possible"
+                    placeholder="thank you"
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
