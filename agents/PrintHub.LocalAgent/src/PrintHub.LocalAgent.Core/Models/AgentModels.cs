@@ -4,13 +4,13 @@ namespace PrintHub.LocalAgent.Core.Models;
 
 public sealed class AgentConfig
 {
-    public string ApiBaseUrl { get; set; } = "http://localhost:4000";
+    public string ApiBaseUrl { get; set; } = "https://printhub-api-u122.onrender.com";
     public string? DeviceId { get; set; }
     public string? DeviceSecret { get; set; }
     public string? ShopId { get; set; }
     public string? ShopName { get; set; }
     public string DeviceName { get; set; } = Environment.MachineName;
-    public bool AutoStartWithWindows { get; set; }
+    public bool AutoStartWithWindows { get; set; } = true;
 }
 
 public sealed class PairRequest

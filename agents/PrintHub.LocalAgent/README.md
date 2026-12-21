@@ -1,13 +1,13 @@
 # Print Hub Windows Local Agent (C# / .NET 8)
 
-The **Print Hub Local Agent** runs on the shopkeeper's Windows PC to connect locally installed printers (USB, LAN/TCP-IP, and Wi-Fi) with the Print Hub backend.
+The **Print Hub Local Agent** runs quietly in the Windows System Tray on the shopkeeper's PC to connect locally installed printers (USB, LAN/TCP-IP, and Wi-Fi) with the Print Hub backend.
 
 ## Features Implemented
-- **Setup Wizard & Device Pairing**: Pairs with a shop using a short-lived 8-character pairing code from `Dashboard -> Printer Management`.
-- **Windows Print Spooler Integration**: Discovers installed printers (`System.Drawing.Printing` + `System.Printing`), reads colour/duplex/paper capabilities, monitors printer availability, and dispatches print-ready PDFs.
-- **Offline Queue & Idempotency**: `LocalQueueStore` persists `PendingPrint` / `PendingReport` / `CompletedJobUids` on disk so temporary internet drops never lose or duplicate print jobs.
-- **Printing Controls**: Enforces server-side `running` / `paused` / `emergency_stopped` states plus local Pause and Emergency Stop buttons.
-- **Windows Auto-Start**: Optional `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` startup registration.
+- **Standalone Single-File `.exe`**: Packages all .NET & native libraries into one standalone `PrintHubLocalAgent.exe` (no loose `.dll` clutter).
+- **Automatic Background Startup**: Starts automatically with Windows (`--background`) directly into the System Tray (`NotifyIcon`), and closing the window minimizes to the tray instead of exiting.
+- **Top-Right Order Popup**: Shows a single always-on-top `ORDER ID` (`PH-...`) notification at the top-right corner of the Windows screen with one-click **Accept** (starts printing) and **Reject**.
+- **Setup Wizard & Device Pairing**: Pairs using an 8-character pairing code from `Dashboard → Printer Management`, prefilled for `https://printhub-api-u122.onrender.com`.
+- **Windows Print Spooler Integration**: Discovers installed printers (`System.Drawing.Printing` + `System.Printing`), monitors availability, and prints queued PDFs safely with duplicate prevention (`LocalQueueStore`).
 
 ## Building on Windows 10/11
 Requires **.NET 8 SDK**:
@@ -15,6 +15,4 @@ Requires **.NET 8 SDK**:
 cd agents/PrintHub.LocalAgent
 powershell -ExecutionPolicy Bypass -File .\installer\Build-Installer.ps1
 ```
-Run `dist\win-x64\PrintHubLocalAgent.exe` to open the Setup Wizard, or compile `installer\PrintHubAgent.iss` using Inno Setup 6 to create `PrintHubLocalAgentSetup.exe`.
-
-> **Note**: Without the Windows Local Agent running, Print Hub's MVP continues to operate fully via **Manual Print Fallback** (shopkeepers download the print-ready PDF securely from Order Details and click **Mark Printed**).
+Run `dist\win-x64\PrintHubLocalAgent.exe` directly, or compile `installer\PrintHubAgent.iss` with Inno Setup 6 to create `PrintHubLocalAgentSetup.exe`.

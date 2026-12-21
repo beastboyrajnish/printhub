@@ -28,6 +28,7 @@ public sealed class OrderPopupForm : Form
 
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.Dpi;
         TopMost = true;
         ShowInTaskbar = false;
         BackColor = Color.White;

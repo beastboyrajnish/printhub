@@ -13,6 +13,9 @@ PrivilegesRequired=lowest
 [Files]
 Source: "..\dist\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Registry]
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PrintHubLocalAgent"; ValueData: """{app}\PrintHubLocalAgent.exe"" --background"; Flags: uninsdeletevalue
+
 [Icons]
 Name: "{group}\Print Hub Local Agent"; Filename: "{app}\PrintHubLocalAgent.exe"
 Name: "{autodesktop}\Print Hub Local Agent"; Filename: "{app}\PrintHubLocalAgent.exe"

@@ -18,8 +18,13 @@ internal static class ConfigStorage
         if (!File.Exists(ConfigPath)) return new AgentConfig();
         try
         {
-            return JsonSerializer.Deserialize<AgentConfig>(File.ReadAllText(ConfigPath))
-                   ?? new AgentConfig();
+            var cfg = JsonSerializer.Deserialize<AgentConfig>(File.ReadAllText(ConfigPath))
+                      ?? new AgentConfig();
+            if (string.IsNullOrWhiteSpace(cfg.ApiBaseUrl) || cfg.ApiBaseUrl.Contains("localhost:4000"))
+            {
+                cfg.ApiBaseUrl = "https://printhub-api-u122.onrender.com";
+            }
+            return cfg;
         }
         catch
         {
@@ -47,7 +52,7 @@ internal static class ConfigStorage
             {
                 var exePath = Environment.ProcessPath;
                 if (!string.IsNullOrWhiteSpace(exePath))
-                    key.SetValue(appName, $"\"{exePath}\"");
+                    key.SetValue(appName, $"\"{exePath}\" --background");
             }
             else
             {
@@ -64,17 +69,25 @@ internal static class ConfigStorage
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         using var mutex = new Mutex(true, "PrintHub.LocalAgent.SingleInstance", out bool createdNew);
         if (!createdNew)
         {
-            MessageBox.Show("Print Hub Local Agent is already running.", "Print Hub", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!args.Contains("--background", StringComparer.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(
+                    "Print Hub Local Agent is already running in your Windows system tray (near the clock).",
+                    "Print Hub Local Agent",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
             return;
         }
 
         ApplicationConfiguration.Initialize();
         var config = ConfigStorage.Load();
+        bool startInBackground = args.Contains("--background", StringComparer.OrdinalIgnoreCase);
 
         if (string.IsNullOrWhiteSpace(config.DeviceId) || string.IsNullOrWhiteSpace(config.DeviceSecret))
         {
@@ -84,8 +97,10 @@ internal static class Program
                 return;
             }
             config = wizard.ResultConfig;
+            startInBackground = false;
         }
 
-        Application.Run(new MainStatusForm(config));
+        ConfigStorage.SetWindowsStartup(config.AutoStartWithWindows);
+        Application.Run(new MainStatusForm(config, startInBackground));
     }
 }

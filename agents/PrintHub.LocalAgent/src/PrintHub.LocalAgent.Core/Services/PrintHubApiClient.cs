@@ -15,7 +15,7 @@ public sealed class PrintHubApiClient
         _http = new HttpClient
         {
             BaseAddress = new Uri(config.ApiBaseUrl.TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromSeconds(60)
         };
     }
 
