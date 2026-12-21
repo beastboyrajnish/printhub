@@ -21,12 +21,42 @@ async function forward(
   const hasBody = !['GET', 'HEAD'].includes(req.method.toUpperCase());
   const body = hasBody ? await req.arrayBuffer() : undefined;
 
-  const upstreamRes = await fetch(targetUrl, {
-    method: req.method,
-    headers,
-    body,
-    redirect: 'manual',
-  });
+  let upstreamRes: Response | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body: body ? body.slice(0) : undefined,
+        redirect: 'manual',
+      });
+      if ([502, 503, 504].includes(res.status) && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      upstreamRes = res;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  }
+
+  if (!upstreamRes) {
+    return NextResponse.json(
+      {
+        message:
+          lastError instanceof Error
+            ? `Backend server is waking up (${lastError.message}). Please try again in a few seconds.`
+            : 'Backend server is waking up. Please try again in a few seconds.',
+      },
+      { status: 502 },
+    );
+  }
 
   const resHeaders = new Headers();
   const contentType = upstreamRes.headers.get('content-type');
