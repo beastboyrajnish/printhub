@@ -95,6 +95,7 @@ export default function TrackOrderPage({
 
   useEffect(() => {
     fetchOrder();
+    const poll = setInterval(fetchOrder, 5000);
     const socket = io(`${API_URL}/realtime`, { transports: ['websocket'] });
     socket.on('connect', () => {
       socket.emit('join_order', { trackingToken: token });
@@ -103,6 +104,7 @@ export default function TrackOrderPage({
       fetchOrder();
     });
     return () => {
+      clearInterval(poll);
       socket.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
