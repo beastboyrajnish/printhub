@@ -12,10 +12,16 @@ public sealed class PrintHubApiClient
     public PrintHubApiClient(AgentConfig config)
     {
         _config = config;
-        _http = new HttpClient
+        var handler = new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+        };
+        _http = new HttpClient(handler)
         {
             BaseAddress = new Uri(config.ApiBaseUrl.TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(60)
+            Timeout = TimeSpan.FromSeconds(30)
         };
     }
 

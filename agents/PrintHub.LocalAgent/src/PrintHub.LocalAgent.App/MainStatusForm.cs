@@ -23,6 +23,7 @@ public sealed class MainStatusForm : Form
 
     private bool _allowExit;
     private readonly bool _startInBackground;
+    private string _lastPrintersSignature = string.Empty;
 
     public MainStatusForm(AgentConfig config, bool startInBackground = false)
     {
@@ -34,6 +35,7 @@ public sealed class MainStatusForm : Form
         ClientSize = new Size(560, 440);
         MinimumSize = new Size(500, 400);
         StartPosition = FormStartPosition.CenterScreen;
+        ShowInTaskbar = !startInBackground;
         BackColor = Color.FromArgb(248, 250, 252);
         Font = new Font("Segoe UI", 9.5F, FontStyle.Regular);
 
@@ -268,20 +270,20 @@ public sealed class MainStatusForm : Form
         };
         _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
 
-        _worker.OnLog += msg => BeginInvoke(() =>
+        _worker.OnLog += msg => SafeUi(() =>
         {
             _logsBox.Items.Insert(0, $"[{DateTime.Now:HH:mm}] {msg}");
             if (_logsBox.Items.Count > 50) _logsBox.Items.RemoveAt(50);
         });
-        _worker.OnStateChanged += () => BeginInvoke(RefreshUi);
-        _worker.OnPendingOrderChanged += order => BeginInvoke(() => _orderPopup.ShowOrder(order));
+        _worker.OnStateChanged += () => SafeUi(RefreshUi);
+        _worker.OnPendingOrderChanged += order => SafeUi(() => _orderPopup.ShowOrder(order));
 
         Load += (_, _) =>
         {
             Task.Run(() => _worker.RunLoopAsync(_cts.Token));
             if (_startInBackground)
             {
-                BeginInvoke(HideToTray);
+                SafeUi(HideToTray);
             }
         };
 
@@ -300,6 +302,19 @@ public sealed class MainStatusForm : Form
         };
     }
 
+    private void SafeUi(Action action)
+    {
+        try
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            BeginInvoke(action);
+        }
+        catch
+        {
+            // Ignore shutdown / handle race
+        }
+    }
+
     private void TogglePause()
     {
         _worker.LocalPaused = !_worker.LocalPaused;
@@ -308,13 +323,11 @@ public sealed class MainStatusForm : Form
 
     private void HideToTray()
     {
-        ShowInTaskbar = false;
         Hide();
     }
 
     private void RestoreFromTray()
     {
-        ShowInTaskbar = true;
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -366,6 +379,13 @@ public sealed class MainStatusForm : Form
             ? Color.FromArgb(6, 95, 70)
             : Color.FromArgb(146, 64, 14);
         _trayPauseItem.Text = _worker.LocalPaused ? "Resume Printing" : "Pause Printing";
+
+        var signature = _worker.LastPrinters.Count == 0
+            ? "empty"
+            : string.Join("|", _worker.LastPrinters.Select(p => $"{p.Name}:{p.Status}:{p.SupportsColor}:{p.ConnectionType}"));
+
+        if (signature == _lastPrintersSignature) return;
+        _lastPrintersSignature = signature;
 
         _printersBox.BeginUpdate();
         _printersBox.Items.Clear();

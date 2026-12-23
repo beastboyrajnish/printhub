@@ -298,7 +298,10 @@ export class AgentService {
          FROM print_jobs pj
          JOIN orders o ON o.id = pj.order_id
          WHERE pj.shop_id = $1
-           AND pj.status = 'queued'
+           AND (
+             pj.status = 'queued'
+             OR (pj.status = 'dispatched' AND pj.attempts < 3 AND pj.dispatched_at < NOW() - INTERVAL '3 minutes')
+           )
            AND (pj.device_id IS NULL OR pj.device_id = $2)
          ORDER BY pj.created_at ASC
          FOR UPDATE OF pj SKIP LOCKED

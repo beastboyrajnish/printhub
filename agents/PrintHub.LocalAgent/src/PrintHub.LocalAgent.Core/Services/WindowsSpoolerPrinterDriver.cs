@@ -29,12 +29,19 @@ public sealed class WindowsSpoolerPrinterDriver : IPrinterDriver
             using var server = new LocalPrintServer();
             foreach (var pq in server.GetPrintQueues())
             {
-                var status = "online";
-                if (pq.IsOffline || pq.IsNotAvailable) status = "offline";
-                else if (pq.IsInError || pq.IsPaperJammed || pq.IsOutOfPaper) status = "error";
-                else if (pq.IsBusy || pq.IsPrinting) status = "busy";
+                try
+                {
+                    var status = "online";
+                    if (pq.IsOffline || pq.IsNotAvailable) status = "offline";
+                    else if (pq.IsInError || pq.IsPaperJammed || pq.IsOutOfPaper) status = "error";
+                    else if (pq.IsBusy || pq.IsPrinting) status = "busy";
 
-                queueStatusMap[pq.Name] = (status, pq.QueuePort?.Name ?? "", pq.QueueDriver?.Name ?? "");
+                    queueStatusMap[pq.Name] = (status, pq.QueuePort?.Name ?? "", pq.QueueDriver?.Name ?? "");
+                }
+                finally
+                {
+                    pq.Dispose();
+                }
             }
         }
         catch
@@ -134,7 +141,17 @@ public sealed class WindowsSpoolerPrinterDriver : IPrinterDriver
             {
                 return (false, null, "Failed to launch SumatraPDF spooler helper.");
             }
-            await proc.WaitForExitAsync(ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
+            try
+            {
+                await proc.WaitForExitAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return (false, null, "Windows print spooler timed out after 45s.");
+            }
             if (proc.ExitCode != 0)
             {
                 var err = await proc.StandardError.ReadToEndAsync(ct);

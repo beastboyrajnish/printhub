@@ -25,6 +25,21 @@ public sealed class AgentWorker
         _driver = driver;
     }
 
+    private void SafeLog(string msg)
+    {
+        try { OnLog?.Invoke(msg); } catch { }
+    }
+
+    private void SafeStateChanged()
+    {
+        try { OnStateChanged?.Invoke(); } catch { }
+    }
+
+    private void SafePendingOrder(PendingOrderDto? order)
+    {
+        try { OnPendingOrderChanged?.Invoke(order); } catch { }
+    }
+
     public async Task RunLoopAsync(CancellationToken ct)
     {
         var lastSync = DateTimeOffset.MinValue;
@@ -37,31 +52,51 @@ public sealed class AgentWorker
                 IsConnected = true;
                 ServerControlState = hb.PrintingControlState;
 
-                if (DateTimeOffset.UtcNow - lastSync > TimeSpan.FromSeconds(15))
+                if (DateTimeOffset.UtcNow - lastSync > TimeSpan.FromSeconds(60))
                 {
-                    var printers = _driver.DiscoverInstalledPrinters();
-                    LastPrinters = printers;
-                    await _api.SyncPrintersAsync(printers, ct);
-                    lastSync = DateTimeOffset.UtcNow;
-                }
-
-                var pendingOrder = await _api.GetNextPendingOrderAsync(ct);
-                OnPendingOrderChanged?.Invoke(pendingOrder.Order);
-
-                // First flush any locally queued jobs waiting for report or print
-                await ProcessLocalQueueAsync(ct);
-
-                // Claim new authorized job only when neither server nor local agent is paused/stopped
-                if (!EmergencyStopped && !LocalPaused && ServerControlState == "running")
-                {
-                    var claimed = await _api.ClaimNextJobAsync(ct);
-                    if (claimed.Job is not null)
+                    try
                     {
-                        await HandleClaimedJobAsync(claimed.Job, ct);
+                        var printers = _driver.DiscoverInstalledPrinters();
+                        LastPrinters = printers;
+                        await _api.SyncPrintersAsync(printers, ct);
+                        lastSync = DateTimeOffset.UtcNow;
+                    }
+                    catch (Exception syncEx)
+                    {
+                        SafeLog($"Printer sync warning: {syncEx.Message}");
                     }
                 }
 
-                OnStateChanged?.Invoke();
+                try
+                {
+                    var pendingOrder = await _api.GetNextPendingOrderAsync(ct);
+                    SafePendingOrder(pendingOrder.Order);
+                }
+                catch
+                {
+                    // Older backend or transient network blip; keep heartbeat & spooler loop alive
+                }
+
+                // Flush any locally queued jobs first
+                await ProcessLocalQueueAsync(ct);
+
+                // Drain up to 5 authorized queued jobs per cycle so bursts print right away
+                if (!EmergencyStopped && !LocalPaused && ServerControlState == "running")
+                {
+                    for (int batch = 0; batch < 5 && !ct.IsCancellationRequested; batch++)
+                    {
+                        var claimed = await _api.ClaimNextJobAsync(ct);
+                        if (claimed.Job is null)
+                            break;
+
+                        await HandleClaimedJobAsync(claimed.Job, ct);
+
+                        if (EmergencyStopped || LocalPaused || ServerControlState != "running")
+                            break;
+                    }
+                }
+
+                SafeStateChanged();
             }
             catch (OperationCanceledException)
             {
@@ -70,11 +105,18 @@ public sealed class AgentWorker
             catch (Exception ex)
             {
                 IsConnected = false;
-                OnLog?.Invoke($"Network/API interruption (local queue preserved): {ex.Message}");
-                OnStateChanged?.Invoke();
+                SafeLog($"Reconnecting after network interruption: {ex.Message}");
+                SafeStateChanged();
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(4), ct);
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(4), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
@@ -82,12 +124,28 @@ public sealed class AgentWorker
     {
         if (await _queue.IsAlreadyCompletedOrQueuedAsync(job.JobUid))
         {
-            OnLog?.Invoke($"Idempotency guard skipped duplicate job {job.JobUid}.");
+            SafeLog($"Idempotency guard skipped duplicate job {job.JobUid}.");
             return;
         }
 
         var localPath = _queue.GetSpoolPdfPath(job.JobUid);
-        await _api.DownloadSignedPdfAsync(job.DownloadUrl, localPath, ct);
+        try
+        {
+            await _api.DownloadSignedPdfAsync(job.DownloadUrl, localPath, ct);
+        }
+        catch (Exception dlEx)
+        {
+            SafeLog($"PDF download failed for {job.OrderCode}: {dlEx.Message}");
+            try
+            {
+                await _api.ReportJobStatusAsync(job.JobId, "failed", null, $"PDF download failed: {dlEx.Message}", ct);
+            }
+            catch
+            {
+                // Ignore secondary reporting failure
+            }
+            return;
+        }
 
         await _queue.EnqueueAsync(new LocalQueuedJobRecord
         {
@@ -103,7 +161,7 @@ public sealed class AgentWorker
             State = "PendingPrint"
         });
 
-        OnLog?.Invoke($"Downloaded job {job.OrderCode} ({job.JobUid}).");
+        SafeLog($"Downloaded job {job.OrderCode} ({job.JobUid}).");
         await ProcessLocalQueueAsync(ct);
     }
 
@@ -117,8 +175,15 @@ public sealed class AgentWorker
 
             if (item.State == "PendingReport")
             {
-                await _api.ReportJobStatusAsync(item.JobId, "completed", null, null, ct);
-                await _queue.UpdateJobStateAsync(item.JobUid, "Completed");
+                try
+                {
+                    await _api.ReportJobStatusAsync(item.JobId, "completed", null, null, ct);
+                    await _queue.UpdateJobStateAsync(item.JobUid, "Completed");
+                }
+                catch (Exception repEx)
+                {
+                    SafeLog($"Pending completion sync will retry for {item.OrderCode}: {repEx.Message}");
+                }
                 continue;
             }
 
@@ -135,7 +200,7 @@ public sealed class AgentWorker
             var (success, spoolerId, error) = await _driver.PrintPdfAsync(item, ct);
             if (success)
             {
-                OnLog?.Invoke($"Printed {item.OrderCode} via Windows Spooler ({spoolerId}).");
+                SafeLog($"Printed {item.OrderCode} via Windows Spooler ({spoolerId}).");
                 try
                 {
                     await _api.ReportJobStatusAsync(item.JobId, "completed", spoolerId, null, ct);
@@ -149,7 +214,7 @@ public sealed class AgentWorker
             }
             else
             {
-                OnLog?.Invoke($"Print failed for {item.OrderCode}: {error}");
+                SafeLog($"Print failed for {item.OrderCode}: {error}");
                 await _queue.UpdateJobStateAsync(item.JobUid, "Failed", error);
                 try
                 {

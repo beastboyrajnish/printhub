@@ -15,6 +15,11 @@
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
+  <ItemGroup Condition="Exists('tools\SumatraPDF.exe')">
+    <Content Include="tools\SumatraPDF.exe">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\PrintHub.LocalAgent.Core\PrintHub.LocalAgent.Core.csproj" />
   </ItemGroup>

@@ -85,6 +85,11 @@ internal static class Program
             return;
         }
 
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => LogFatal("UI ThreadException", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            LogFatal("UnhandledException", e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString()));
+
         ApplicationConfiguration.Initialize();
         var config = ConfigStorage.Load();
         bool startInBackground = args.Contains("--background", StringComparer.OrdinalIgnoreCase);
@@ -102,5 +107,19 @@ internal static class Program
 
         ConfigStorage.SetWindowsStartup(config.AutoStartWithWindows);
         Application.Run(new MainStatusForm(config, startInBackground));
+    }
+
+    private static void LogFatal(string context, Exception ex)
+    {
+        try
+        {
+            Directory.CreateDirectory(ConfigStorage.AppDataDir);
+            var logPath = Path.Combine(ConfigStorage.AppDataDir, "agent-error.log");
+            File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {context}: {ex}\n");
+        }
+        catch
+        {
+            // Ignore logging error
+        }
     }
 }
