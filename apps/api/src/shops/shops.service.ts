@@ -369,6 +369,13 @@ export class ShopsService {
       throw new BadRequestException('Uploaded image failed security check.');
     }
 
+    const col = kind === 'logo' ? 'logo_storage_key' : 'upi_qr_storage_key';
+    const existingRes = await this.db.query<Record<string, string | null>>(
+      `SELECT ${col} FROM shops WHERE id = $1`,
+      [shopId],
+    );
+    const previousKey = existingRes.rows[0]?.[col] || null;
+
     const ext = normalizedMime === 'image/png' ? 'png' : 'jpg';
     const key = `assets/${kind}/${shopId}-${Date.now()}.${ext}`;
     await this.storage.putPublicAssetObject(key, file.buffer);
@@ -383,6 +390,10 @@ export class ShopsService {
         `UPDATE shops SET upi_qr_storage_key = $2, upi_id = COALESCE($3, upi_id), updated_at = NOW() WHERE id = $1`,
         [shopId, key, upiId?.trim() || null],
       );
+    }
+
+    if (previousKey && previousKey !== key) {
+      await this.storage.deleteObject(previousKey).catch(() => undefined);
     }
 
     await this.audit.log({

@@ -179,20 +179,19 @@ export class DocumentsService {
       grayscale?: boolean;
       aadhaarDefaultMask?: boolean;
       customMaskRect?: CropRectNormalized;
+      maxDimension?: number;
+      outputFormat?: 'jpeg' | 'png';
     },
-  ): Promise<{ pngBuffer: Buffer; width: number; height: number }> {
+  ): Promise<{ imageBuffer: Buffer; format: 'jpeg' | 'png'; width: number; height: number }> {
+    const maxDim = options.maxDimension ?? 2000;
+    const outputFormat = options.outputFormat ?? 'jpeg';
+
     let pipeline = sharp(buffer).rotate(); // auto-orient EXIF first
 
     const deg = ((options.rotate ?? 0) % 360 + 360) % 360;
     if (deg !== 0) {
       pipeline = pipeline.rotate(deg);
     }
-
-    // Materialize rotation before crop
-    let workingBuf = await pipeline.png().toBuffer();
-    let meta = await sharp(workingBuf).metadata();
-    const imgW = meta.width || 1000;
-    const imgH = meta.height || 630;
 
     const hasMeaningfulCrop =
       options.crop &&
@@ -204,6 +203,12 @@ export class DocumentsService {
         options.crop.height < 0.998);
 
     if (hasMeaningfulCrop && options.crop) {
+      // Materialize rotation before fractional extract so crop coords match rotated orientation
+      const rotated = await pipeline
+        .png({ compressionLevel: 1 })
+        .toBuffer({ resolveWithObject: true });
+      const imgW = rotated.info.width || 1000;
+      const imgH = rotated.info.height || 630;
       const normX = Math.max(0, Math.min(0.95, options.crop.x));
       const normY = Math.max(0, Math.min(0.95, options.crop.y));
       const left = Math.max(0, Math.min(imgW - 10, Math.round(normX * imgW)));
@@ -216,18 +221,23 @@ export class DocumentsService {
         10,
         Math.min(imgH - top, Math.round(options.crop.height * imgH)),
       );
-      workingBuf = await sharp(workingBuf)
-        .extract({ left, top, width, height })
-        .png()
-        .toBuffer();
-      meta = await sharp(workingBuf).metadata();
+      pipeline = sharp(rotated.data).extract({ left, top, width, height });
     }
 
-    const finalW = meta.width || imgW;
-    const finalH = meta.height || imgH;
+    pipeline = pipeline.resize({
+      width: maxDim,
+      height: maxDim,
+      fit: 'inside',
+      withoutEnlargement: true,
+    });
 
     // Burn Aadhaar masking overlay permanently into rasterized image pixels
     if (options.customMaskRect || options.aadhaarDefaultMask) {
+      const resized = await pipeline
+        .png({ compressionLevel: 1 })
+        .toBuffer({ resolveWithObject: true });
+      const finalW = resized.info.width || 1000;
+      const finalH = resized.info.height || 630;
       const mask = options.customMaskRect || {
         x: 0.28,
         y: 0.72,
@@ -245,18 +255,34 @@ export class DocumentsService {
             <text x="${rx + rw / 2}" y="${ry + rh / 2 + 4}" text-anchor="middle" fill="#FFFFFF" font-size="${Math.max(10, Math.round(rh * 0.45))}" font-family="sans-serif">XXXX XXXX</text>
           </svg>`,
         );
-        workingBuf = await sharp(workingBuf)
-          .composite([{ input: svgOverlay, top: 0, left: 0 }])
-          .png()
-          .toBuffer();
+        pipeline = sharp(resized.data).composite([
+          { input: svgOverlay, top: 0, left: 0 },
+        ]);
+      } else {
+        pipeline = sharp(resized.data);
       }
     }
 
     if (options.grayscale) {
-      workingBuf = await sharp(workingBuf).grayscale().png().toBuffer();
+      pipeline = pipeline.grayscale();
     }
 
-    return { pngBuffer: workingBuf, width: finalW, height: finalH };
+    const encoded =
+      outputFormat === 'png'
+        ? await pipeline
+            .png({ compressionLevel: 6 })
+            .toBuffer({ resolveWithObject: true })
+        : await pipeline
+            .flatten({ background: '#ffffff' })
+            .jpeg({ quality: 82, mozjpeg: true })
+            .toBuffer({ resolveWithObject: true });
+
+    return {
+      imageBuffer: encoded.data,
+      format: outputFormat,
+      width: encoded.info.width,
+      height: encoded.info.height,
+    };
   }
 
   async buildNormalPrintReadyPdf(params: {
@@ -303,20 +329,23 @@ export class DocumentsService {
       };
     }
 
-    // Image -> single-page PDF scaled proportionally inside margins
+    // Image -> single-page PDF scaled proportionally inside margins (~240 DPI JPEG for compact spooling)
     const rot = params.rotations?.[1] ?? 0;
-    const { pngBuffer, width, height } = await this.transformImageBuffer(
-      params.buffer,
-      {
+    const { imageBuffer, format, width, height } =
+      await this.transformImageBuffer(params.buffer, {
         rotate: rot,
         crop: params.cropData,
         grayscale: params.colorMode === 'bw',
-      },
-    );
+        maxDimension: 2000,
+        outputFormat: 'jpeg',
+      });
 
     const outDoc = await PDFDocument.create();
     const page = outDoc.addPage([targetDim.width, targetDim.height]);
-    const embedded = await outDoc.embedPng(pngBuffer);
+    const embedded =
+      format === 'png'
+        ? await outDoc.embedPng(imageBuffer)
+        : await outDoc.embedJpg(imageBuffer);
 
     const margin = 24;
     const maxW = targetDim.width - margin * 2;
@@ -362,6 +391,8 @@ export class DocumentsService {
       grayscale,
       aadhaarDefaultMask: Boolean(opts.aadhaarMasked && !opts.front?.maskRect),
       customMaskRect: opts.aadhaarMasked ? opts.front?.maskRect : undefined,
+      maxDimension: 1500,
+      outputFormat: 'jpeg',
     });
 
     const hasBack = Boolean(params.backBuffer && opts.layoutFormat !== 'single_top');
@@ -372,6 +403,8 @@ export class DocumentsService {
           grayscale,
           aadhaarDefaultMask: Boolean(opts.aadhaarMasked && !opts.back?.maskRect),
           customMaskRect: opts.aadhaarMasked ? opts.back?.maskRect : undefined,
+          maxDimension: 1500,
+          outputFormat: 'jpeg',
         })
       : null;
 
@@ -389,8 +422,15 @@ export class DocumentsService {
       color: rgb(1, 1, 1),
     });
 
-    const embeddedFront = await doc.embedPng(frontImg.pngBuffer);
-    const embeddedBack = backImg ? await doc.embedPng(backImg.pngBuffer) : null;
+    const embeddedFront =
+      frontImg.format === 'png'
+        ? await doc.embedPng(frontImg.imageBuffer)
+        : await doc.embedJpg(frontImg.imageBuffer);
+    const embeddedBack = backImg
+      ? backImg.format === 'png'
+        ? await doc.embedPng(backImg.imageBuffer)
+        : await doc.embedJpg(backImg.imageBuffer)
+      : null;
 
     const layout = computeCardSheetPlacement({
       a4W,
@@ -478,6 +518,8 @@ export class DocumentsService {
       grayscale,
       aadhaarDefaultMask: Boolean(opts.aadhaarMasked && !opts.front?.maskRect),
       customMaskRect: opts.aadhaarMasked ? opts.front?.maskRect : undefined,
+      maxDimension: 1200,
+      outputFormat: 'jpeg',
     });
 
     const hasBack = Boolean(params.backBuffer && opts.layoutFormat !== 'single_top');
@@ -488,6 +530,8 @@ export class DocumentsService {
           grayscale,
           aadhaarDefaultMask: Boolean(opts.aadhaarMasked && !opts.back?.maskRect),
           customMaskRect: opts.aadhaarMasked ? opts.back?.maskRect : undefined,
+          maxDimension: 1200,
+          outputFormat: 'jpeg',
         })
       : null;
 
@@ -513,7 +557,7 @@ export class DocumentsService {
     const bw = Math.round(layout.bw);
     const bh = Math.round(layout.bh);
 
-    const frontThumb = await sharp(frontImg.pngBuffer)
+    const frontThumb = await sharp(frontImg.imageBuffer)
       .resize({ width: Math.min(800, frontImg.width) })
       .jpeg({ quality: 82 })
       .toBuffer();
@@ -527,7 +571,7 @@ export class DocumentsService {
     ];
 
     if (backImg && bw > 10 && bh > 10) {
-      const backThumb = await sharp(backImg.pngBuffer)
+      const backThumb = await sharp(backImg.imageBuffer)
         .resize({ width: Math.min(800, backImg.width) })
         .jpeg({ quality: 82 })
         .toBuffer();

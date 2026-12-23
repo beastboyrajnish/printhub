@@ -4,6 +4,8 @@ import * as dotenv from 'dotenv';
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
 
+export type StorageDriver = 'local' | 'database' | 'supabase';
+
 export interface AppEnvConfig {
   nodeEnv: string;
   port: number;
@@ -15,7 +17,11 @@ export interface AppEnvConfig {
   jwtExpiresIn: string;
   fileSigningSecret: string;
   fileEncryptionKeyHex: string;
+  storageDriver: StorageDriver;
   privateStorageDir: string;
+  supabaseUrl?: string;
+  supabaseServiceRoleKey?: string;
+  supabaseStorageBucket: string;
   maxUploadSizeBytes: number;
   maxPdfPages: number;
   printedFileFallbackDeleteMinutes: number;
@@ -31,6 +37,9 @@ export interface AppEnvConfig {
 
 export function getEnvConfig(): AppEnvConfig {
   const storageDir = process.env.PRIVATE_STORAGE_DIR || './storage/private';
+  const rawDriver = (process.env.STORAGE_DRIVER || 'local').toLowerCase();
+  const storageDriver: StorageDriver =
+    rawDriver === 'database' || rawDriver === 'supabase' ? rawDriver : 'local';
   return {
     nodeEnv: process.env.NODE_ENV || 'development',
     port: Number(process.env.PORT || 4000),
@@ -50,9 +59,14 @@ export function getEnvConfig(): AppEnvConfig {
     fileEncryptionKeyHex:
       process.env.FILE_ENCRYPTION_KEY ||
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    storageDriver,
     privateStorageDir: path.isAbsolute(storageDir)
       ? storageDir
       : path.resolve(process.cwd(), storageDir),
+    supabaseUrl: process.env.SUPABASE_URL?.replace(/\/+$/, '') || undefined,
+    supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || undefined,
+    supabaseStorageBucket:
+      process.env.SUPABASE_STORAGE_BUCKET || 'printhub-storage',
     maxUploadSizeBytes: Number(process.env.MAX_UPLOAD_SIZE_MB || 25) * 1024 * 1024,
     maxPdfPages: Number(process.env.MAX_PDF_PAGES || 200),
     printedFileFallbackDeleteMinutes: Number(

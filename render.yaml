@@ -27,6 +27,8 @@ services:
         generateValue: true
       - key: FILE_ENCRYPTION_KEY
         sync: false
+      - key: STORAGE_DRIVER
+        value: database
       - key: PRIVATE_STORAGE_DIR
         value: /tmp/printhub-storage
       - key: MALWARE_SCANNER_DRIVER

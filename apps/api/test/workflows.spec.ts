@@ -5,6 +5,8 @@ import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import { AppModule } from '../src/app.module';
 import { DatabaseService } from '../src/database/database.service';
+import { DocumentsService } from '../src/documents/documents.service';
+import { StorageService } from '../src/security/storage.service';
 
 describe('Print Hub Complete End-to-End Workflows', () => {
   let app: INestApplication;
@@ -603,6 +605,66 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
       expect(adminOv.body.shops.total_shops).toBeGreaterThanOrEqual(4);
+    });
+  });
+
+  describe('4. Camera-Photo PDF Size Optimization & Persistent Database Storage', () => {
+    it('compresses large high-res camera JPEGs into compact 300-DPI PDFs without PNG bloat', async () => {
+      const docs = app.get(DocumentsService);
+
+      // Build a textured 3000x4000 (~12 MP) synthetic camera photo buffer
+      const w = 3000;
+      const h = 4000;
+      const raw = Buffer.alloc(w * h * 3);
+      for (let i = 0; i < raw.length; i += 3) {
+        const px = (i / 3) | 0;
+        const x = px % w;
+        const y = (px / w) | 0;
+        raw[i] = (x * 7 + y * 3) & 0xff;
+        raw[i + 1] = (x * 5 + y * 11) & 0xff;
+        raw[i + 2] = (x * 13 + y * 2) & 0xff;
+      }
+
+      const cameraJpeg = await sharp(raw, {
+        raw: { width: w, height: h, channels: 3 },
+      })
+        .jpeg({ quality: 88 })
+        .toBuffer();
+
+      const normalResult = await docs.buildNormalPrintReadyPdf({
+        buffer: cameraJpeg,
+        mimeType: 'image/jpeg',
+        paperSize: 'A4',
+        colorMode: 'color',
+      });
+
+      expect(normalResult.effectivePageCount).toBe(1);
+      expect(normalResult.pdfBuffer.subarray(0, 4).toString()).toBe('%PDF');
+      // Even worst-case high-frequency 12MP raster stays smaller than input JPEG (no 4-5x PNG bloat)
+      expect(normalResult.pdfBuffer.length).toBeLessThan(cameraJpeg.length);
+      expect(normalResult.pdfBuffer.length).toBeLessThan(2_000_000);
+
+      const cardResult = await docs.buildAadhaarA4PrintReadyPdf({
+        frontBuffer: cameraJpeg,
+        frontMime: 'image/jpeg',
+        backBuffer: cameraJpeg,
+        backMime: 'image/jpeg',
+        options: { aadhaarMasked: true, colorMode: 'color' },
+      });
+
+      expect(cardResult.pdfBuffer.subarray(0, 4).toString()).toBe('%PDF');
+      expect(cardResult.pdfBuffer.length).toBeLessThan(cameraJpeg.length);
+      expect(cardResult.pdfBuffer.length).toBeLessThan(2_000_000);
+    });
+
+    it('persists encrypted objects in PostgreSQL storage_objects and deletes them cleanly', async () => {
+      const storage = app.get(StorageService);
+      const payload = Buffer.from('print-hub-persistent-encrypted-test-payload');
+      const key = `test-db-driver/${Date.now()}.bin.enc`;
+
+      const res = await storage.testDriverRoundtrip('database', key, payload);
+      expect(res.decrypted.equals(payload)).toBe(true);
+      expect(res.existsAfterDelete).toBe(false);
     });
   });
 });
