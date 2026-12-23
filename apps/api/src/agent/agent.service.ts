@@ -298,11 +298,20 @@ export class AgentService {
          FROM print_jobs pj
          JOIN orders o ON o.id = pj.order_id
          WHERE pj.shop_id = $1
+           AND o.status IN ('accepted', 'queued')
            AND (
              pj.status = 'queued'
              OR (pj.status = 'dispatched' AND pj.attempts < 3 AND pj.dispatched_at < NOW() - INTERVAL '3 minutes')
            )
            AND (pj.device_id IS NULL OR pj.device_id = $2)
+           AND EXISTS (
+             SELECT 1
+             FROM order_items oi
+             JOIN order_files of ON of.order_item_id = oi.id
+             WHERE oi.order_id = pj.order_id
+               AND of.file_role = 'print_ready_pdf'
+               AND of.deleted_at IS NULL
+           )
          ORDER BY pj.created_at ASC
          FOR UPDATE OF pj SKIP LOCKED
          LIMIT 1`,
