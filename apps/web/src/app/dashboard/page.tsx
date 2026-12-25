@@ -463,6 +463,8 @@ export default function ShopkeeperDashboardPage() {
     list: any[],
     emptyText: string,
     allowDelete = false,
+    allowDecision = false,
+    allowMarkPrinted = false,
   ) {
     return (
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -529,6 +531,42 @@ export default function ShopkeeperDashboardPage() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {allowDecision && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={popupBusy}
+                            onClick={() => handlePopupDecision(o.id, 'accept')}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={popupBusy}
+                            onClick={() => handlePopupDecision(o.id, 'reject')}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      {allowMarkPrinted && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!auth) return;
+                            await apiFetch(`/orders/${o.id}/mark-printed`, {
+                              method: 'POST',
+                              token: auth.accessToken,
+                            });
+                            loadAll(auth.accessToken, auth.user.role);
+                          }}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Mark Printed
+                        </button>
+                      )}
                       <button
                         onClick={() => setSelectedOrderId(o.id)}
                         className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
@@ -556,10 +594,31 @@ export default function ShopkeeperDashboardPage() {
     );
   }
 
+  async function acceptAllPending() {
+    if (!auth || newOrders.length === 0) return;
+    setPopupBusy(true);
+    setPopupError(null);
+    try {
+      for (const o of newOrders) {
+        await apiFetch(`/orders/${o.id}/accept`, {
+          method: 'POST',
+          token: auth.accessToken,
+          body: JSON.stringify({}),
+        });
+      }
+      setActedOrderIds((prev) => [...prev, ...newOrders.map((o) => o.id)]);
+      await loadAll(auth.accessToken, auth.user.role);
+    } catch (err) {
+      setPopupError(err instanceof Error ? err.message : 'Batch accept failed.');
+    } finally {
+      setPopupBusy(false);
+    }
+  }
+
   return (
     <div className="flex min-h-screen bg-slate-50">
-      {/* Left Sidebar (All 14 Views) */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
+      {/* Compact Left Sidebar (All Views) */}
+      <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white">
         <div className="border-b border-slate-200 p-4">
           <BrandLogo size="sm" subtitle={shop.name} />
           <Link
@@ -690,76 +749,260 @@ export default function ShopkeeperDashboardPage() {
             </div>
           )}
           {view === 'overview' && (
-            <div className="space-y-6">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-xs font-semibold text-slate-500">
+            <div className="space-y-5">
+              {/* Compact 4-Metric Strip */}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     Today&apos;s Orders
                   </p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">
-                    {overview.todayOrders}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Pending: {overview.pendingOrders} • Printing: {overview.printingOrders}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-xs font-semibold text-slate-500">
-                    Completed Orders
-                  </p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">
-                    {overview.completedOrders}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Today Revenue: ₹{overview.todayRevenue.toFixed(2)}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-xs font-semibold text-slate-500">
-                    Printers &amp; Printing Status
-                  </p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">
-                    {overview.printersOnline} / {overview.printersTotal} Online
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Print Hub: {controlState}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-xs font-semibold text-slate-500">
-                    Subscription Status
-                  </p>
-                  <div className="mt-1">
-                    <StatusBadge value={subscription?.status || 'trial'} />
+                  <div className="mt-1 flex items-baseline justify-between">
+                    <p className="text-xl font-bold text-slate-900">
+                      {overview.todayOrders}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {newOrders.length} pending • {activeOrders.length} active
+                    </p>
                   </div>
-                  <p className="mt-1.5 text-xs text-slate-500">
-                    Expires:{' '}
-                    {subscription
-                      ? new Date(
-                          subscription.current_period_end ||
-                            subscription.trial_ends_at,
-                        ).toLocaleDateString()
-                      : '—'}
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Completed &amp; Revenue
                   </p>
+                  <div className="mt-1 flex items-baseline justify-between">
+                    <p className="text-xl font-bold text-slate-900">
+                      ₹{overview.todayRevenue.toFixed(0)}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {overview.completedOrders} printed
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Printers
+                  </p>
+                  <div className="mt-1 flex items-baseline justify-between">
+                    <p className="text-xl font-bold text-slate-900">
+                      {overview.printersOnline} / {overview.printersTotal} Online
+                    </p>
+                    <p className="text-[11px] capitalize text-slate-500">
+                      {controlState}
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Subscription
+                  </p>
+                  <div className="mt-1 flex items-center justify-between">
+                    <StatusBadge value={subscription?.status || 'trial'} />
+                    <p className="text-[11px] text-slate-500">
+                      {subscription
+                        ? new Date(
+                            subscription.current_period_end ||
+                              subscription.trial_ends_at,
+                          ).toLocaleDateString()
+                        : '—'}
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <h2 className="mb-3 text-base font-bold text-slate-900">
-                  Incoming Orders Requiring Attention ({newOrders.length})
-                </h2>
-                {renderOrderTable(
-                  newOrders,
-                  'No pending orders right now. Share your Shop QR code with walk-in customers!',
-                )}
+              {/* Split Counter Workspace: Incoming Orders (Left) + Live Printing Queue (Right) */}
+              <div className="grid gap-5 xl:grid-cols-12">
+                <section className="space-y-3 xl:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Incoming Requests ({newOrders.length})
+                    </h2>
+                    {newOrders.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={popupBusy}
+                        onClick={acceptAllPending}
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        Accept All ({newOrders.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-[62vh] space-y-2.5 overflow-y-auto pr-1">
+                    {newOrders.length === 0 ? (
+                      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                        No pending orders right now. Share your Shop QR code with walk-in customers!
+                      </div>
+                    ) : (
+                      newOrders.map((o) => (
+                        <div
+                          key={o.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm hover:border-blue-200"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-extrabold text-slate-950">
+                                {o.order_code}
+                              </span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                                {o.payment_method}
+                              </span>
+                              <span className="text-xs font-bold text-blue-700">
+                                ₹{Number(o.total_amount).toFixed(2)}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                {new Date(o.created_at).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  second: '2-digit',
+                                })}
+                              </span>
+                            </div>
+                            <p className="mt-1 truncate text-xs text-slate-700">
+                              {o.customer_label} •{' '}
+                              {(o.items || [])
+                                .map(
+                                  (it: {
+                                    displayName: string;
+                                    copies: number;
+                                    colorMode: string;
+                                    paperSize: string;
+                                  }) =>
+                                    `${it.displayName} (${it.copies}× ${it.paperSize} ${it.colorMode.toUpperCase()})`,
+                                )
+                                .join(', ')}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={popupBusy}
+                              onClick={() => handlePopupDecision(o.id, 'accept')}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              disabled={popupBusy}
+                              onClick={() => handlePopupDecision(o.id, 'reject')}
+                              className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedOrderId(o.id)}
+                              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              Details
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </section>
+
+                <section className="space-y-3 xl:col-span-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Live Active &amp; Print Queue ({activeOrders.length})
+                    </h2>
+                    {activeOrders.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => clearOrderBucket('active', 'all active orders')}
+                        className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        Clear Queue
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-[62vh] space-y-2.5 overflow-y-auto pr-1">
+                    {activeOrders.length === 0 ? (
+                      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                        Active queue is empty. Completed jobs clear automatically!
+                      </div>
+                    ) : (
+                      activeOrders.map((o) => (
+                        <div
+                          key={o.id}
+                          className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-extrabold text-slate-950">
+                                {o.order_code}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {o.customer_label} •{' '}
+                                {o.selected_printer_name || 'Auto / Waiting printer'}
+                              </p>
+                            </div>
+                            <StatusBadge value={o.status} />
+                          </div>
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiFetch(`/orders/${o.id}/mark-printed`, {
+                                  method: 'POST',
+                                  token: auth.accessToken,
+                                });
+                                loadAll(auth.accessToken, auth.user.role);
+                              }}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                            >
+                              Mark Printed
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedOrderId(o.id)}
+                              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                            >
+                              Details
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteOrderItem(o.id, o.order_code)}
+                              className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </section>
               </div>
             </div>
           )}
 
           {view === 'new_orders' && (
             <div className="space-y-4">
-              <h1 className="text-xl font-bold text-slate-900">New Orders</h1>
-              {renderOrderTable(newOrders, 'No new orders awaiting action.')}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="text-xl font-bold text-slate-900">
+                  New Orders ({newOrders.length})
+                </h1>
+                {newOrders.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={popupBusy}
+                    onClick={acceptAllPending}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    Accept All ({newOrders.length})
+                  </button>
+                )}
+              </div>
+              {renderOrderTable(
+                newOrders,
+                'No new orders awaiting action.',
+                false,
+                true,
+                false,
+              )}
             </div>
           )}
 
@@ -785,6 +1028,8 @@ export default function ShopkeeperDashboardPage() {
               {renderOrderTable(
                 activeOrders,
                 'No orders currently queued or printing.',
+                true,
+                false,
                 true,
               )}
             </div>
@@ -1130,7 +1375,7 @@ export default function ShopkeeperDashboardPage() {
           <div
             role="alertdialog"
             aria-label="Incoming print order"
-            className="fixed right-5 top-4 z-50 w-72 rounded-xl border-2 border-slate-900 bg-white p-4 shadow-2xl"
+            className="fixed right-5 top-16 z-50 w-72 rounded-xl border-2 border-slate-900 bg-white p-4 shadow-2xl"
           >
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               ORDER ID
