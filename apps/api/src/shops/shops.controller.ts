@@ -124,4 +124,39 @@ export class ShopsController {
   getReports(@CurrentUser() user: JwtUserPayload) {
     return this.shopsService.getReports(user.shopId!);
   }
+
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('shopkeeper')
+  @Get('me/payment-gateway')
+  getMyGatewayConfig(@CurrentUser() user: JwtUserPayload) {
+    return this.shopsService.getShopGatewayConfig(user.shopId!);
+  }
+
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('shopkeeper')
+  @Put('me/payment-gateway')
+  saveMyGatewayConfig(
+    @CurrentUser() user: JwtUserPayload,
+    @Body()
+    body: {
+      isEnabled?: boolean;
+      simulatorEnabled?: boolean;
+      keyId?: string;
+      keySecret?: string;
+      webhookSecret?: string;
+      clearKeys?: boolean;
+    },
+  ) {
+    return this.shopsService.saveShopGatewayConfig(user.shopId!, user.sub, body);
+  }
+
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('shopkeeper')
+  @Post('me/payment-gateway/test')
+  testMyGatewayConfig(
+    @CurrentUser() user: JwtUserPayload,
+    @Body() body?: { keyId?: string; keySecret?: string },
+  ) {
+    return this.shopsService.testShopGatewayConnection(user.shopId!, body);
+  }
 }

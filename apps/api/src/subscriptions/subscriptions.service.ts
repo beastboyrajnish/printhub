@@ -54,7 +54,7 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
     return {
       subscription: subRes.rows[0],
       payments: paymentsRes.rows,
-      gatewayStatus: this.gateway.getStatus(),
+      gatewayStatus: await this.gateway.getStatus(),
       planDetails: {
         name: 'Print Hub Shop Plan',
         priceInr: this.env.subscriptionPriceInr,
@@ -108,7 +108,8 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
     actorId: string,
     gatewayOrderId: string,
   ) {
-    if (this.gateway.getStatus().mode !== 'simulator') {
+    const gwStatus = await this.gateway.getStatus();
+    if (gwStatus.mode !== 'simulator') {
       throw new ForbiddenException(
         'Test simulator is disabled when live/test Razorpay keys are active or in production.',
       );
@@ -134,7 +135,7 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
       signature: string;
     },
   ) {
-    if (!this.gateway.verifyCheckoutSignature(dto)) {
+    if (!(await this.gateway.verifyCheckoutSignature(dto))) {
       throw new BadRequestException('Invalid Razorpay subscription payment signature.');
     }
 

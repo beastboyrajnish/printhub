@@ -102,7 +102,7 @@ export class OrdersService {
     }
     if (
       payload.paymentMethod === 'razorpay' &&
-      !this.gateway.getStatus().available
+      !(await this.gateway.getStatus(shop.id)).available
     ) {
       throw new BadRequestException(
         'Automatic online payment gateway is not configured yet. Please choose UPI QR or Cash.',

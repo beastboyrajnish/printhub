@@ -248,6 +248,146 @@ export function UpiAndProfilePanel({
     upiId: shop.upi_id || '',
   });
   const [msg, setMsg] = useState<string | null>(null);
+  const [gwConfig, setGwConfig] = useState<{
+    isEnabled: boolean;
+    simulatorEnabled: boolean;
+    keyId: string;
+    keySecret: string;
+    hasKeySecret: boolean;
+    effectiveMode?: string;
+    effectiveSource?: string;
+  }>({
+    isEnabled: true,
+    simulatorEnabled: false,
+    keyId: '',
+    keySecret: '',
+    hasKeySecret: false,
+  });
+  const [gwBusy, setGwBusy] = useState(false);
+  const [gwMsg, setGwMsg] = useState<string | null>(null);
+  const [gwErr, setGwErr] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (mode !== 'upi') return;
+    apiFetch<{
+      isEnabled: boolean;
+      simulatorEnabled: boolean;
+      keyId: string | null;
+      hasKeySecret: boolean;
+      effectiveStatus?: { mode: string; source: string };
+    }>('/shops/me/payment-gateway', { token })
+      .then((res) => {
+        setGwConfig({
+          isEnabled: res.isEnabled,
+          simulatorEnabled: res.simulatorEnabled,
+          keyId: res.keyId || '',
+          keySecret: '',
+          hasKeySecret: res.hasKeySecret,
+          effectiveMode: res.effectiveStatus?.mode,
+          effectiveSource: res.effectiveStatus?.source,
+        });
+      })
+      .catch(() => null);
+  }, [mode, token]);
+
+  async function saveGateway(e: React.FormEvent) {
+    e.preventDefault();
+    setGwBusy(true);
+    setGwMsg(null);
+    setGwErr(null);
+    try {
+      const saved = await apiFetch<{
+        isEnabled: boolean;
+        simulatorEnabled: boolean;
+        keyId: string | null;
+        hasKeySecret: boolean;
+        effectiveStatus?: { mode: string; source: string };
+      }>('/shops/me/payment-gateway', {
+        method: 'PUT',
+        token,
+        body: JSON.stringify({
+          isEnabled: gwConfig.isEnabled,
+          simulatorEnabled: gwConfig.simulatorEnabled,
+          keyId: gwConfig.keyId,
+          keySecret: gwConfig.keySecret || undefined,
+        }),
+      });
+      setGwConfig({
+        isEnabled: saved.isEnabled,
+        simulatorEnabled: saved.simulatorEnabled,
+        keyId: saved.keyId || '',
+        keySecret: '',
+        hasKeySecret: saved.hasKeySecret,
+        effectiveMode: saved.effectiveStatus?.mode,
+        effectiveSource: saved.effectiveStatus?.source,
+      });
+      setGwMsg('Shop Razorpay gateway settings saved.');
+      onSaved();
+    } catch (err) {
+      setGwErr(err instanceof Error ? err.message : 'Failed to save gateway settings.');
+    } finally {
+      setGwBusy(false);
+    }
+  }
+
+  async function testShopGateway() {
+    setGwBusy(true);
+    setGwMsg(null);
+    setGwErr(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(
+        '/shops/me/payment-gateway/test',
+        {
+          method: 'POST',
+          token,
+          body: JSON.stringify({
+            keyId: gwConfig.keyId || undefined,
+            keySecret: gwConfig.keySecret || undefined,
+          }),
+        },
+      );
+      setGwMsg(res.message);
+    } catch (err) {
+      setGwErr(err instanceof Error ? err.message : 'Connection test failed.');
+    } finally {
+      setGwBusy(false);
+    }
+  }
+
+  async function clearShopGatewayKeys() {
+    if (!confirm('Clear your custom Razorpay keys and use platform defaults?')) return;
+    setGwBusy(true);
+    setGwMsg(null);
+    setGwErr(null);
+    try {
+      const saved = await apiFetch<{
+        isEnabled: boolean;
+        simulatorEnabled: boolean;
+        keyId: string | null;
+        hasKeySecret: boolean;
+        effectiveStatus?: { mode: string; source: string };
+      }>('/shops/me/payment-gateway', {
+        method: 'PUT',
+        token,
+        body: JSON.stringify({ clearKeys: true }),
+      });
+      setGwConfig({
+        isEnabled: saved.isEnabled,
+        simulatorEnabled: saved.simulatorEnabled,
+        keyId: '',
+        keySecret: '',
+        hasKeySecret: false,
+        effectiveMode: saved.effectiveStatus?.mode,
+        effectiveSource: saved.effectiveStatus?.source,
+      });
+      setGwMsg('Cleared custom shop Razorpay keys.');
+      onSaved();
+    } catch (err) {
+      setGwErr(err instanceof Error ? err.message : 'Failed to clear keys.');
+    } finally {
+      setGwBusy(false);
+    }
+  }
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -354,6 +494,131 @@ export function UpiAndProfilePanel({
             </p>
           </div>
         </div>
+
+        {/* Shopkeeper Razorpay Automatic Gateway Config */}
+        <form
+          onSubmit={saveGateway}
+          className="space-y-4 border-t border-slate-200 pt-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Automatic Online Payment Gateway (Razorpay)
+              </h3>
+              <p className="text-xs text-slate-600">
+                Add your own Razorpay keys so customer UPI/Card payments settle straight into your account, or leave keys blank to use the platform default.
+              </p>
+            </div>
+            <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-700">
+              {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-800">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={gwConfig.isEnabled}
+                onChange={(e) =>
+                  setGwConfig((g) => ({ ...g, isEnabled: e.target.checked }))
+                }
+                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              Accept Online Razorpay Payments on Customer QR Page
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={gwConfig.simulatorEnabled}
+                onChange={(e) =>
+                  setGwConfig((g) => ({
+                    ...g,
+                    simulatorEnabled: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              Enable Test Simulator (if no Razorpay keys saved)
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Shop Razorpay Key ID (Optional)
+              </label>
+              <input
+                type="text"
+                value={gwConfig.keyId}
+                onChange={(e) =>
+                  setGwConfig((g) => ({ ...g, keyId: e.target.value }))
+                }
+                placeholder="rzp_test_... or rzp_live_..."
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Shop Razorpay Key Secret{' '}
+                {gwConfig.hasKeySecret && (
+                  <span className="text-emerald-700">(Saved &amp; Encrypted)</span>
+                )}
+              </label>
+              <input
+                type="password"
+                value={gwConfig.keySecret}
+                onChange={(e) =>
+                  setGwConfig((g) => ({ ...g, keySecret: e.target.value }))
+                }
+                placeholder={
+                  gwConfig.hasKeySecret
+                    ? 'Leave blank to keep existing secret'
+                    : 'Enter Razorpay Key Secret'
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          {gwMsg && (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              {gwMsg}
+            </p>
+          )}
+          {gwErr && (
+            <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+              {gwErr}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="submit"
+              disabled={gwBusy}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {gwBusy ? 'Saving...' : 'Save Razorpay Settings'}
+            </button>
+            <button
+              type="button"
+              disabled={gwBusy}
+              onClick={testShopGateway}
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Test Connection
+            </button>
+            {gwConfig.keyId && (
+              <button
+                type="button"
+                disabled={gwBusy}
+                onClick={clearShopGatewayKeys}
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                Use Platform Default
+              </button>
+            )}
+          </div>
+        </form>
       </div>
     );
   }

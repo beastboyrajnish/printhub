@@ -135,7 +135,7 @@ export class ShopsService {
       agentOnline,
       shopUrl,
       qrDataUrl,
-      gateway: this.gateway.getStatus(),
+      gateway: await this.gateway.getStatus(shop.id),
       pricing: this.formatPricingRow(pricingRes.rows[0]),
       printers: printersRes.rows,
     };
@@ -549,5 +549,59 @@ export class ShopsService {
       byPayment: paymentBreakdown.rows,
       byTemplate: templateBreakdown.rows,
     };
+  }
+
+  async getShopGatewayConfig(shopId: string) {
+    return this.gateway.getOwnGatewayView('shop', shopId);
+  }
+
+  async saveShopGatewayConfig(
+    shopId: string,
+    actorId: string,
+    body: {
+      isEnabled?: boolean;
+      simulatorEnabled?: boolean;
+      keyId?: string;
+      keySecret?: string;
+      webhookSecret?: string;
+      clearKeys?: boolean;
+    },
+  ) {
+    const saved = await this.gateway.saveConfig({
+      scope: 'shop',
+      shopId,
+      actorId,
+      isEnabled: body.isEnabled,
+      simulatorEnabled: body.simulatorEnabled,
+      keyId: body.keyId,
+      keySecret: body.keySecret,
+      webhookSecret: body.webhookSecret,
+      clearKeys: body.clearKeys,
+    });
+    await this.audit.log({
+      actorType: 'shopkeeper',
+      actorId,
+      shopId,
+      action: 'shop.payment_gateway_updated',
+      resourceType: 'shop',
+      resourceId: shopId,
+      metadata: {
+        isEnabled: saved.isEnabled,
+        hasOwnKeys: Boolean(saved.keyId && saved.hasKeySecret),
+      },
+    });
+    return saved;
+  }
+
+  async testShopGatewayConnection(
+    shopId: string,
+    body?: { keyId?: string; keySecret?: string },
+  ) {
+    return this.gateway.testConnection({
+      scope: 'shop',
+      shopId,
+      keyId: body?.keyId,
+      keySecret: body?.keySecret,
+    });
   }
 }

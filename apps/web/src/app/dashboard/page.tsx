@@ -422,7 +422,7 @@ export default function ShopkeeperDashboardPage() {
     { id: 'printers', label: 'Printer Management', icon: <Printer className="h-4 w-4" /> },
     { id: 'print_queue', label: 'Print Queue', icon: <ListOrdered className="h-4 w-4" /> },
     { id: 'pricing', label: 'Pricing Settings', icon: <IndianRupee className="h-4 w-4" /> },
-    { id: 'upi_qr', label: 'UPI QR Settings', icon: <QrCode className="h-4 w-4" /> },
+    { id: 'upi_qr', label: 'Payments & UPI QR', icon: <QrCode className="h-4 w-4" /> },
     { id: 'profile', label: 'Shop Profile & Branding', icon: <Store className="h-4 w-4" /> },
     { id: 'subscription', label: 'Subscription', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },

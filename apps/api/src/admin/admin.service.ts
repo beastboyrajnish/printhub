@@ -280,11 +280,59 @@ export class AdminService {
     );
 
     return {
-      gatewayStatus: this.gateway.getStatus(),
+      gatewayStatus: await this.gateway.getStatus(),
+      platformGatewayConfig: await this.gateway.getOwnGatewayView('platform'),
       gatewayEvents: eventsRes.rows,
       customerPayments: customerPayments.rows,
       subscriptionPayments: subPayments.rows,
     };
+  }
+
+  async getPlatformGatewayConfig() {
+    return this.gateway.getOwnGatewayView('platform');
+  }
+
+  async savePlatformGatewayConfig(
+    adminId: string,
+    body: {
+      isEnabled?: boolean;
+      simulatorEnabled?: boolean;
+      keyId?: string;
+      keySecret?: string;
+      webhookSecret?: string;
+      clearKeys?: boolean;
+    },
+  ) {
+    const saved = await this.gateway.saveConfig({
+      scope: 'platform',
+      actorId: adminId,
+      isEnabled: body.isEnabled,
+      simulatorEnabled: body.simulatorEnabled,
+      keyId: body.keyId,
+      keySecret: body.keySecret,
+      webhookSecret: body.webhookSecret,
+      clearKeys: body.clearKeys,
+    });
+    await this.audit.log({
+      actorType: 'admin',
+      actorId: adminId,
+      action: 'admin.platform_gateway_updated',
+      resourceType: 'payment_gateway',
+      metadata: {
+        isEnabled: saved.isEnabled,
+        simulatorEnabled: saved.simulatorEnabled,
+        hasKeys: Boolean(saved.keyId && saved.hasKeySecret),
+      },
+    });
+    return saved;
+  }
+
+  async testPlatformGatewayConnection(body?: { keyId?: string; keySecret?: string }) {
+    return this.gateway.testConnection({
+      scope: 'platform',
+      keyId: body?.keyId,
+      keySecret: body?.keySecret,
+    });
   }
 
   async refundOrderPayment(orderId: string, adminId: string, note?: string) {

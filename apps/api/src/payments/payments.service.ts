@@ -43,8 +43,8 @@ export class PaymentsService {
     private readonly gateway: RazorpayGatewayService,
   ) {}
 
-  getProviderInfo() {
-    const gw = this.gateway.getStatus();
+  async getProviderInfo() {
+    const gw = await this.gateway.getStatus();
     return {
       providerName: gw.available ? gw.provider : this.defaultProvider.providerName,
       gateway: gw,
@@ -91,6 +91,7 @@ export class PaymentsService {
     const rzOrder = await this.gateway.createOrder({
       amountInr,
       receipt: order.order_code,
+      shopId: order.shop_id,
       notes: {
         kind: 'customer_order',
         orderId: order.id,
@@ -124,7 +125,14 @@ export class PaymentsService {
     trackingToken: string,
     gatewayOrderId: string,
   ) {
-    if (this.gateway.getStatus().mode !== 'simulator') {
+    const tokenHash = this.crypto.hashToken(trackingToken);
+    const ordRes = await this.db.query<{ shop_id: string }>(
+      `SELECT shop_id FROM orders WHERE tracking_token_hash = $1`,
+      [tokenHash],
+    );
+    const shopId = ordRes.rows[0]?.shop_id;
+    const gwStatus = await this.gateway.getStatus(shopId);
+    if (gwStatus.mode !== 'simulator') {
       throw new ForbiddenException('Test simulator is disabled when live/test Razorpay keys are active or in production.');
     }
     const gatewayPaymentId = `pay_sim_${crypto.randomBytes(8).toString('hex')}`;
@@ -185,7 +193,10 @@ export class PaymentsService {
       throw new BadRequestException('Razorpay order ID mismatch.');
     }
 
-    const valid = this.gateway.verifyCheckoutSignature(dto);
+    const valid = await this.gateway.verifyCheckoutSignature({
+      ...dto,
+      shopId: order.shop_id,
+    });
     if (!valid) {
       throw new BadRequestException('Invalid Razorpay payment signature.');
     }
@@ -358,6 +369,7 @@ export class PaymentsService {
     const refund = await this.gateway.createRefund({
       gatewayPaymentId: row.gateway_payment_id,
       amountInr,
+      shopId: params.shopId,
       notes: {
         orderId: params.orderId,
         orderCode: row.order_code,
@@ -443,15 +455,22 @@ export class PaymentsService {
     signature: string | undefined,
     payload: Record<string, unknown>,
   ) {
-    if (!signature || !this.gateway.verifyWebhookSignature(rawBody, signature)) {
-      throw new ForbiddenException('Invalid Razorpay webhook signature.');
-    }
-
-    const eventType = String(payload.event || 'unknown');
     const paymentEntity = (
       (payload.payload as { payment?: { entity?: Record<string, unknown> } })
         ?.payment?.entity || {}
     );
+    const notes = (paymentEntity.notes as Record<string, string>) || {};
+    const webhookShopId =
+      notes.kind === 'customer_order' && notes.shopId ? notes.shopId : undefined;
+
+    if (
+      !signature ||
+      !(await this.gateway.verifyWebhookSignature(rawBody, signature, webhookShopId))
+    ) {
+      throw new ForbiddenException('Invalid Razorpay webhook signature.');
+    }
+
+    const eventType = String(payload.event || 'unknown');
     const refundEntity = (
       (payload.payload as { refund?: { entity?: Record<string, unknown> } })
         ?.refund?.entity || {}

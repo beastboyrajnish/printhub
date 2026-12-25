@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
@@ -88,6 +89,32 @@ export class AdminController {
   @Get('payments')
   listPayments() {
     return this.admin.listAllPayments();
+  }
+
+  @Get('payments/gateway')
+  getGatewayConfig() {
+    return this.admin.getPlatformGatewayConfig();
+  }
+
+  @Put('payments/gateway')
+  saveGatewayConfig(
+    @CurrentUser() user: JwtUserPayload,
+    @Body()
+    body: {
+      isEnabled?: boolean;
+      simulatorEnabled?: boolean;
+      keyId?: string;
+      keySecret?: string;
+      webhookSecret?: string;
+      clearKeys?: boolean;
+    },
+  ) {
+    return this.admin.savePlatformGatewayConfig(user.sub, body);
+  }
+
+  @Post('payments/gateway/test')
+  testGatewayConfig(@Body() body?: { keyId?: string; keySecret?: string }) {
+    return this.admin.testPlatformGatewayConnection(body);
   }
 
   @Post('payments/:orderId/refund')

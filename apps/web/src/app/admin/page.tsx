@@ -50,9 +50,20 @@ export default function AdminDashboardPage() {
       provider: string;
       configured: boolean;
       available: boolean;
+      isEnabled?: boolean;
       mode: string;
+      source?: string;
       keyId: string | null;
       webhookConfigured: boolean;
+      simulatorEnabled?: boolean;
+    };
+    platformGatewayConfig?: {
+      isEnabled: boolean;
+      simulatorEnabled: boolean;
+      keyId: string | null;
+      hasKeySecret: boolean;
+      hasWebhookSecret: boolean;
+      updatedAt: string | null;
     };
     gatewayEvents?: any[];
     customerPayments: any[];
@@ -61,6 +72,16 @@ export default function AdminDashboardPage() {
     customerPayments: [],
     subscriptionPayments: [],
   });
+  const [gwForm, setGwForm] = useState({
+    isEnabled: true,
+    simulatorEnabled: false,
+    keyId: '',
+    keySecret: '',
+    webhookSecret: '',
+  });
+  const [gwBusy, setGwBusy] = useState(false);
+  const [gwMsg, setGwMsg] = useState<string | null>(null);
+  const [gwErr, setGwErr] = useState<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [complaints, setComplaints] = useState<any[]>([]);
 
@@ -85,6 +106,16 @@ export default function AdminDashboardPage() {
       setSubscriptions(sub);
       setOrdersData(ord);
       setPaymentsData(pay);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const pg = (pay as any)?.platformGatewayConfig;
+      if (pg) {
+        setGwForm((prev) => ({
+          ...prev,
+          isEnabled: Boolean(pg.isEnabled),
+          simulatorEnabled: Boolean(pg.simulatorEnabled),
+          keyId: pg.keyId || '',
+        }));
+      }
       setComplaints(comp);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -174,6 +205,81 @@ export default function AdminDashboardPage() {
       body: JSON.stringify({ note }),
     });
     loadAll(token);
+  }
+
+  async function saveAdminGateway(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token) return;
+    setGwBusy(true);
+    setGwMsg(null);
+    setGwErr(null);
+    try {
+      await apiFetch('/admin/payments/gateway', {
+        method: 'PUT',
+        token,
+        body: JSON.stringify({
+          isEnabled: gwForm.isEnabled,
+          simulatorEnabled: gwForm.simulatorEnabled,
+          keyId: gwForm.keyId,
+          keySecret: gwForm.keySecret || undefined,
+          webhookSecret: gwForm.webhookSecret || undefined,
+        }),
+      });
+      setGwForm((f) => ({ ...f, keySecret: '', webhookSecret: '' }));
+      setGwMsg('Platform Razorpay gateway settings saved (secrets AES-256 encrypted).');
+      await loadAll(token);
+    } catch (err) {
+      setGwErr(err instanceof Error ? err.message : 'Failed to save gateway settings.');
+    } finally {
+      setGwBusy(false);
+    }
+  }
+
+  async function testAdminGateway() {
+    if (!token) return;
+    setGwBusy(true);
+    setGwMsg(null);
+    setGwErr(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(
+        '/admin/payments/gateway/test',
+        {
+          method: 'POST',
+          token,
+          body: JSON.stringify({
+            keyId: gwForm.keyId || undefined,
+            keySecret: gwForm.keySecret || undefined,
+          }),
+        },
+      );
+      setGwMsg(res.message);
+    } catch (err) {
+      setGwErr(err instanceof Error ? err.message : 'Connection test failed.');
+    } finally {
+      setGwBusy(false);
+    }
+  }
+
+  async function clearAdminGatewayKeys() {
+    if (!token) return;
+    if (!confirm('Remove saved Razorpay API keys from Admin settings?')) return;
+    setGwBusy(true);
+    setGwMsg(null);
+    setGwErr(null);
+    try {
+      await apiFetch('/admin/payments/gateway', {
+        method: 'PUT',
+        token,
+        body: JSON.stringify({ clearKeys: true }),
+      });
+      setGwForm((f) => ({ ...f, keyId: '', keySecret: '', webhookSecret: '' }));
+      setGwMsg('Cleared saved Razorpay keys.');
+      await loadAll(token);
+    } catch (err) {
+      setGwErr(err instanceof Error ? err.message : 'Failed to clear keys.');
+    } finally {
+      setGwBusy(false);
+    }
   }
 
   async function updateComplaint(
@@ -552,16 +658,130 @@ export default function AdminDashboardPage() {
                   </p>
                 </div>
               </div>
-              {!paymentsData.gatewayStatus?.configured && (
-                <p className="mt-2.5 text-[11px] text-amber-800">
-                  To process live money on Render, set{' '}
-                  <code className="font-mono font-semibold">RAZORPAY_KEY_ID</code>,{' '}
-                  <code className="font-mono font-semibold">RAZORPAY_KEY_SECRET</code>, and{' '}
-                  <code className="font-mono font-semibold">RAZORPAY_WEBHOOK_SECRET</code>{' '}
-                  in Render Environment and point Razorpay Webhook URL to{' '}
-                  <code className="font-mono">/payments/webhook/razorpay</code>.
-                </p>
-              )}
+              <form onSubmit={saveAdminGateway} className="mt-4 space-y-3 border-t border-slate-200 pt-4">
+                <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-800">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={gwForm.isEnabled}
+                      onChange={(e) =>
+                        setGwForm((f) => ({ ...f, isEnabled: e.target.checked }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    Enable Platform Razorpay Gateway (Shopkeeper ₹199 Subscriptions &amp; Fallback Orders)
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={gwForm.simulatorEnabled}
+                      onChange={(e) =>
+                        setGwForm((f) => ({ ...f, simulatorEnabled: e.target.checked }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    Allow Built-in Test Simulator when Keys Aren&apos;t Set
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Razorpay Key ID
+                    </label>
+                    <input
+                      type="text"
+                      value={gwForm.keyId}
+                      onChange={(e) =>
+                        setGwForm((f) => ({ ...f, keyId: e.target.value }))
+                      }
+                      placeholder="rzp_test_... or rzp_live_..."
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Razorpay Key Secret{' '}
+                      {paymentsData.platformGatewayConfig?.hasKeySecret && (
+                        <span className="text-emerald-700">(Saved)</span>
+                      )}
+                    </label>
+                    <input
+                      type="password"
+                      value={gwForm.keySecret}
+                      onChange={(e) =>
+                        setGwForm((f) => ({ ...f, keySecret: e.target.value }))
+                      }
+                      placeholder={
+                        paymentsData.platformGatewayConfig?.hasKeySecret
+                          ? 'Leave blank to keep existing'
+                          : 'Enter Razorpay Key Secret'
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Webhook Secret{' '}
+                      {paymentsData.platformGatewayConfig?.hasWebhookSecret && (
+                        <span className="text-emerald-700">(Saved)</span>
+                      )}
+                    </label>
+                    <input
+                      type="password"
+                      value={gwForm.webhookSecret}
+                      onChange={(e) =>
+                        setGwForm((f) => ({ ...f, webhookSecret: e.target.value }))
+                      }
+                      placeholder={
+                        paymentsData.platformGatewayConfig?.hasWebhookSecret
+                          ? 'Leave blank to keep existing'
+                          : 'Optional Webhook Secret'
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+
+                {gwMsg && (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+                    {gwMsg}
+                  </p>
+                )}
+                {gwErr && (
+                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                    {gwErr}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="submit"
+                    disabled={gwBusy}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {gwBusy ? 'Saving...' : 'Save Gateway Settings'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={gwBusy}
+                    onClick={testAdminGateway}
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Test Razorpay Connection
+                  </button>
+                  {paymentsData.platformGatewayConfig?.keyId && (
+                    <button
+                      type="button"
+                      disabled={gwBusy}
+                      onClick={clearAdminGatewayKeys}
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      Clear Keys
+                    </button>
+                  )}
+                </div>
+              </form>
             </div>
 
             <div>

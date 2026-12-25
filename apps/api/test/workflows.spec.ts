@@ -915,5 +915,108 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .send({ event: 'payment.captured', payload: {} })
         .expect(403);
     });
+
+    it('stores encrypted Admin & Shopkeeper Razorpay configs in DB without exposing secrets and enforces shop toggle', async () => {
+      try {
+        // 1. Admin configures platform Razorpay keys
+        const adminPut = await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            isEnabled: true,
+            simulatorEnabled: true,
+            keyId: 'rzp_test_platform1234',
+            keySecret: 'platform_super_secret_key',
+            webhookSecret: 'platform_webhook_secret_key',
+          })
+          .expect(200);
+
+        expect(adminPut.body.scope).toBe('platform');
+        expect(adminPut.body.keyId).toBe('rzp_test_platform1234');
+        expect(adminPut.body.hasKeySecret).toBe(true);
+        expect(adminPut.body.hasWebhookSecret).toBe(true);
+        expect(JSON.stringify(adminPut.body)).not.toContain('platform_super_secret_key');
+        expect(JSON.stringify(adminPut.body)).not.toContain('platform_webhook_secret_key');
+
+        const adminGet = await request(app.getHttpServer())
+          .get('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        expect(adminGet.body.keyId).toBe('rzp_test_platform1234');
+        expect(adminGet.body.hasKeySecret).toBe(true);
+        expect(JSON.stringify(adminGet.body)).not.toContain('platform_super_secret_key');
+
+        // 2. Shopkeeper disables Razorpay for their shop
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({ isEnabled: false })
+          .expect(200);
+
+        const pubDisabled = await request(app.getHttpServer())
+          .get('/shops/public/campus-copy-center')
+          .expect(200);
+        expect(pubDisabled.body.gateway?.available).toBe(false);
+
+        await request(app.getHttpServer())
+          .post('/orders/shop/campus-copy-center')
+          .attach('document', samplePdf, {
+            filename: 'disabled-gateway-check.pdf',
+            contentType: 'application/pdf',
+          })
+          .field(
+            'payload',
+            JSON.stringify({
+              customerLabel: 'Gateway Toggle Test',
+              templateType: 'normal',
+              copies: 1,
+              paperSize: 'A4',
+              colorMode: 'bw',
+              duplex: 'single',
+              paymentMethod: 'razorpay',
+            }),
+          )
+          .expect(400);
+
+        // 3. Shopkeeper saves their own keys & re-enables Razorpay
+        const shopPut = await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            isEnabled: true,
+            simulatorEnabled: true,
+            keyId: 'rzp_test_shop1custom',
+            keySecret: 'shop1_super_secret_key',
+          })
+          .expect(200);
+        expect(shopPut.body.scope).toBe('shop');
+        expect(shopPut.body.keyId).toBe('rzp_test_shop1custom');
+        expect(shopPut.body.hasKeySecret).toBe(true);
+        expect(JSON.stringify(shopPut.body)).not.toContain('shop1_super_secret_key');
+
+        const shopGet = await request(app.getHttpServer())
+          .get('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .expect(200);
+        expect(shopGet.body.keyId).toBe('rzp_test_shop1custom');
+        expect(shopGet.body.hasKeySecret).toBe(true);
+        expect(JSON.stringify(shopGet.body)).not.toContain('shop1_super_secret_key');
+
+        const pubEnabled = await request(app.getHttpServer())
+          .get('/shops/public/campus-copy-center')
+          .expect(200);
+        expect(pubEnabled.body.gateway?.available).toBe(true);
+        expect(pubEnabled.body.gateway?.keyId).toBe('rzp_test_shop1custom');
+      } finally {
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({ isEnabled: true, simulatorEnabled: true, clearKeys: true });
+        await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ isEnabled: true, simulatorEnabled: true, clearKeys: true });
+      }
+    });
   });
 });
