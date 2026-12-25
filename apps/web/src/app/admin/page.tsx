@@ -14,6 +14,7 @@ import {
   Ban,
   CheckCircle2,
   Trash2,
+  KeyRound,
 } from 'lucide-react';
 import { ApiError, apiFetch, clearStoredAuth, getStoredAuth } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -24,6 +25,7 @@ type AdminTab =
   | 'shops'
   | 'subscriptions'
   | 'orders'
+  | 'gateway'
   | 'payments'
   | 'complaints';
 
@@ -328,6 +330,7 @@ export default function AdminDashboardPage() {
     { id: 'shops', label: 'Shop Management', icon: <Store className="h-4 w-4" /> },
     { id: 'subscriptions', label: 'Subscriptions & Trials', icon: <ShieldCheck className="h-4 w-4" /> },
     { id: 'orders', label: 'Orders & Print Failures', icon: <FileWarning className="h-4 w-4" /> },
+    { id: 'gateway', label: 'Payment Gateway', icon: <KeyRound className="h-4 w-4" /> },
     { id: 'payments', label: 'Payment Records', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'complaints', label: 'Complaints & Disputes', icon: <AlertTriangle className="h-4 w-4" /> },
   ];
@@ -421,6 +424,25 @@ export default function AdminDashboardPage() {
                   {overview.orders.refund_pending_orders} refund-pending orders
                 </p>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <KeyRound className="h-4 w-4 text-blue-600" />
+                  Cashfree Payment Gateway ({paymentsData.gatewayStatus?.mode || 'unconfigured'})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Configure your Cashfree App ID &amp; Secret Key or enable Test Simulator for shop ₹199/mo subscriptions and customer online payments.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('gateway')}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                Open Payment Gateway Settings →
+              </button>
             </div>
           </div>
         )}
@@ -626,8 +648,11 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {tab === 'payments' && (
+        {tab === 'gateway' && (
           <div className="space-y-6">
+            <h1 className="text-xl font-bold text-slate-900">
+              Payment Gateway Configuration
+            </h1>
             {/* Automatic Payment Gateway Configuration & Webhook Status */}
             <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -815,6 +840,28 @@ export default function AdminDashboardPage() {
                   )}
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {tab === 'payments' && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
+              <div>
+                <p className="text-sm font-bold text-slate-900">
+                  Cashfree Payment Gateway: <span className="uppercase">{paymentsData.gatewayStatus?.mode || 'unconfigured'}</span>
+                </p>
+                <p className="text-xs text-slate-600">
+                  Configure Cashfree App ID, Secret Key, or Built-in Test Simulator in Payment Gateway settings.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('gateway')}
+                className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                Configure Cashfree Gateway →
+              </button>
             </div>
 
             <div>
