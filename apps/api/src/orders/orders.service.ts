@@ -22,6 +22,7 @@ import { DocumentsService, AadhaarLayoutOptions, CropRectNormalized } from '../d
 import { ShopsService } from '../shops/shops.service';
 import { PrintersService } from '../printers/printers.service';
 import { PaymentsService } from '../payments/payments.service';
+import { RazorpayGatewayService } from '../payments/razorpay-gateway.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { getEnvConfig } from '../common/config/env';
 
@@ -38,7 +39,7 @@ export interface CreateOrderPayload {
   cropData?: CropRectNormalized;
   pageOrder?: number[];
   aadhaarOptions?: AadhaarLayoutOptions;
-  paymentMethod: 'upi' | 'cash';
+  paymentMethod: 'upi' | 'cash' | 'razorpay';
 }
 
 @Injectable()
@@ -55,6 +56,7 @@ export class OrdersService {
     private readonly shops: ShopsService,
     private readonly printers: PrintersService,
     private readonly payments: PaymentsService,
+    private readonly gateway: RazorpayGatewayService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -95,8 +97,16 @@ export class OrdersService {
       );
     }
 
-    if (!['upi', 'cash'].includes(payload.paymentMethod)) {
-      throw new BadRequestException('Payment method must be UPI or cash.');
+    if (!['upi', 'cash', 'razorpay'].includes(payload.paymentMethod)) {
+      throw new BadRequestException('Payment method must be UPI, Cash, or Razorpay.');
+    }
+    if (
+      payload.paymentMethod === 'razorpay' &&
+      !this.gateway.getStatus().available
+    ) {
+      throw new BadRequestException(
+        'Automatic online payment gateway is not configured yet. Please choose UPI QR or Cash.',
+      );
     }
     if (
       payload.paymentMethod === 'upi' &&
@@ -269,9 +279,16 @@ export class OrdersService {
     const sessionTokenHash = this.crypto.hashToken(rawSessionToken);
     const orderCode = this.crypto.generateOrderCode();
 
-    const isAutoEligible = shop.acceptance_mode === 'auto';
+    // Never auto-accept or enqueue an unpaid Razorpay checkout order before payment verification
+    const isAutoEligible =
+      shop.acceptance_mode === 'auto' && payload.paymentMethod !== 'razorpay';
 
-    const initialStatus = isAutoEligible ? 'accepted' : 'pending';
+    const initialStatus =
+      payload.paymentMethod === 'razorpay'
+        ? 'payment_pending'
+        : isAutoEligible
+          ? 'accepted'
+          : 'pending';
 
     const deleteAfter = new Date(
       Date.now() + this.env.abandonedOrderRetentionHours * 3600_000,
@@ -431,7 +448,11 @@ export class OrdersService {
             priceSummary.totalAmount,
             payload.paymentMethod,
             payload.paymentMethod === 'cash' ? shop.cash_policy : null,
-            payload.paymentMethod === 'upi' ? 'static_upi_qr' : 'shop_cash',
+            payload.paymentMethod === 'razorpay'
+              ? 'razorpay'
+              : payload.paymentMethod === 'upi'
+                ? 'static_upi_qr'
+                : 'shop_cash',
           ],
         );
 
@@ -449,24 +470,26 @@ export class OrdersService {
     }
 
     await Promise.all([
-      this.notifications.notifyShop({
-        shopId: shop.id,
-        orderId: created.orderId,
-        severity: 'info',
-        title: `New Print Order — ${orderCode}`,
-        body: `${displayName} • ${copies}x ${paperSize} ${colorMode.toUpperCase()} • ₹${priceSummary.totalAmount.toFixed(2)} (${payload.paymentMethod.toUpperCase()})`,
-        event: 'order.created',
-        payload: {
-          orderId: created.orderId,
-          orderCode,
-          documentType: templateType,
-          preferences: `${copies} copies • ${paperSize} • ${colorMode.toUpperCase()} • ${duplex}`,
-          totalPrice: priceSummary.totalAmount,
-          paymentMethod: payload.paymentMethod,
-          paymentStatus: 'unpaid',
-          status: isAutoEligible ? 'queued' : initialStatus,
-        },
-      }),
+      payload.paymentMethod === 'razorpay'
+        ? Promise.resolve()
+        : this.notifications.notifyShop({
+            shopId: shop.id,
+            orderId: created.orderId,
+            severity: 'info',
+            title: `New Print Order — ${orderCode}`,
+            body: `${displayName} • ${copies}x ${paperSize} ${colorMode.toUpperCase()} • ₹${priceSummary.totalAmount.toFixed(2)} (${payload.paymentMethod.toUpperCase()})`,
+            event: 'order.created',
+            payload: {
+              orderId: created.orderId,
+              orderCode,
+              documentType: templateType,
+              preferences: `${copies} copies • ${paperSize} • ${colorMode.toUpperCase()} • ${duplex}`,
+              totalPrice: priceSummary.totalAmount,
+              paymentMethod: payload.paymentMethod,
+              paymentStatus: 'unpaid',
+              status: isAutoEligible ? 'queued' : initialStatus,
+            },
+          }),
       this.audit.log({
         actorType: 'customer_guest',
         shopId: shop.id,
@@ -508,7 +531,8 @@ export class OrdersService {
               s.contact_phone AS shop_phone, s.brand_color AS shop_brand_color,
               s.upi_id, s.upi_qr_storage_key, s.cash_policy,
               p.verification_status, p.customer_reference, p.verification_note,
-              p.refund_instructions, p.payment_timestamp, p.verification_timestamp
+              p.refund_instructions, p.payment_timestamp, p.verification_timestamp,
+              p.provider_name, p.gateway_order_id, p.gateway_payment_id, p.gateway_refund_id
        FROM orders o
        JOIN shops s ON s.id = o.shop_id
        JOIN payments p ON p.order_id = o.id
@@ -588,6 +612,10 @@ export class OrdersService {
         refundInstructions: order.refund_instructions,
         paymentTimestamp: order.payment_timestamp,
         verificationTimestamp: order.verification_timestamp,
+        providerName: order.provider_name,
+        gatewayOrderId: order.gateway_order_id,
+        gatewayPaymentId: order.gateway_payment_id,
+        gatewayRefundId: order.gateway_refund_id,
       },
       items: itemsRes.rows,
       privacy: {
@@ -805,6 +833,11 @@ export class OrdersService {
     if (['rejected', 'cancelled', 'collected', 'expired'].includes(order.status)) {
       throw new BadRequestException(`Cannot accept order in status "${order.status}".`);
     }
+    if (order.payment_method === 'razorpay' && order.payment_status !== 'verified') {
+      throw new BadRequestException(
+        'Cannot accept or print an online Razorpay order before payment is verified.',
+      );
+    }
 
     await this.db.query(
       `UPDATE orders SET status = 'accepted', accepted_at = NOW(), updated_at = NOW() WHERE id = $1`,
@@ -863,12 +896,14 @@ export class OrdersService {
     }
     const order = res.rows[0];
 
+    const autoGatewayRefund =
+      order.payment_method === 'razorpay' && order.payment_status === 'verified';
     const needsManualRefund =
       order.payment_method === 'upi' &&
       ['reported', 'verified'].includes(order.payment_status);
 
-    const nextOrderStatus = needsManualRefund ? 'refund_pending' : 'rejected';
-    const refundInstructions = needsManualRefund
+    let nextOrderStatus = needsManualRefund ? 'refund_pending' : 'rejected';
+    let refundInstructions = needsManualRefund
       ? this.payments.createManualRefundInstructions(
           Number(order.total_amount),
           order.customer_reference,
@@ -903,16 +938,34 @@ export class OrdersService {
       );
     });
 
+    if (autoGatewayRefund) {
+      try {
+        const refunded = await this.payments.issueAutomaticRazorpayRefund({
+          orderId,
+          shopId,
+          actorType: actorRole,
+          actorId,
+          reason: cleanReason,
+        });
+        refundInstructions = refunded.refundInstructions;
+      } catch {
+        nextOrderStatus = 'refund_pending';
+        refundInstructions = `Automatic Razorpay refund could not complete immediately; Admin can retry refund in Payment Records.`;
+      }
+    }
+
     await this.cleanup.deleteOrderFilesImmediately(orderId, 'order_rejected');
 
     await this.notifications.notifyOrder({
       shopId,
       orderId,
       orderCode: order.order_code,
-      title: needsManualRefund ? 'Order Rejected — Refund Pending' : 'Order Rejected',
-      body: needsManualRefund
-        ? `${cleanReason} — ${refundInstructions}`
-        : cleanReason,
+      title: autoGatewayRefund
+        ? 'Order Rejected — Automatic Refund Initiated'
+        : needsManualRefund
+          ? 'Order Rejected — Refund Pending'
+          : 'Order Rejected',
+      body: refundInstructions ? `${cleanReason} — ${refundInstructions}` : cleanReason,
       event: 'order.updated',
       payload: {
         status: nextOrderStatus,

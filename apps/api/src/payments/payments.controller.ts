@@ -2,10 +2,14 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Post,
+  RawBodyRequest,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import { Request } from 'express';
 import { PaymentsService } from './payments.service';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -16,6 +20,50 @@ import { JwtUserPayload } from '../security/crypto.service';
 @Controller('payments')
 export class PaymentsController {
   constructor(private readonly payments: PaymentsService) {}
+
+  @Get('gateway/status')
+  getGatewayStatus() {
+    return this.payments.getProviderInfo();
+  }
+
+  @Post('webhook/razorpay')
+  razorpayWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('x-razorpay-signature') signature: string | undefined,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const raw = req.rawBody ?? JSON.stringify(body);
+    return this.payments.handleRazorpayWebhook(raw, signature, body);
+  }
+
+  @Post('track/:token/razorpay/order')
+  createCustomerRazorpayOrder(@Param('token') token: string) {
+    return this.payments.createCustomerRazorpayOrder(token);
+  }
+
+  @Post('track/:token/razorpay/verify')
+  verifyCustomerRazorpay(
+    @Param('token') token: string,
+    @Body()
+    body: {
+      gatewayOrderId: string;
+      gatewayPaymentId: string;
+      signature: string;
+    },
+  ) {
+    return this.payments.verifyCustomerRazorpayPayment(token, body);
+  }
+
+  @Post('track/:token/razorpay/simulate')
+  simulateCustomerRazorpay(
+    @Param('token') token: string,
+    @Body() body: { gatewayOrderId: string },
+  ) {
+    return this.payments.simulateCustomerRazorpayCheckout(
+      token,
+      body.gatewayOrderId,
+    );
+  }
 
   @Post('track/:token/report-upi')
   reportUpi(

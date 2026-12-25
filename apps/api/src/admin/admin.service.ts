@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../security/audit.service';
 import { StorageService } from '../security/storage.service';
+import { RazorpayGatewayService } from '../payments/razorpay-gateway.service';
+import { PaymentsService } from '../payments/payments.service';
 
 @Injectable()
 export class AdminService {
@@ -9,6 +11,8 @@ export class AdminService {
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
+    private readonly gateway: RazorpayGatewayService,
+    private readonly payments: PaymentsService,
   ) {}
 
   async getOverview() {
@@ -268,10 +272,23 @@ export class AdminService {
        LIMIT 150`,
     );
 
+    const eventsRes = await this.db.query(
+      `SELECT id, provider, event_id, event_type, processed_at
+       FROM payment_gateway_events
+       ORDER BY processed_at DESC
+       LIMIT 50`,
+    );
+
     return {
+      gatewayStatus: this.gateway.getStatus(),
+      gatewayEvents: eventsRes.rows,
       customerPayments: customerPayments.rows,
       subscriptionPayments: subPayments.rows,
     };
+  }
+
+  async refundOrderPayment(orderId: string, adminId: string, note?: string) {
+    return this.payments.adminRefundOrder(orderId, adminId, note);
   }
 
   async listComplaints() {

@@ -11,6 +11,7 @@ import { StorageService } from '../security/storage.service';
 import { MalwareScannerService } from '../security/malware-scanner.service';
 import { AuditService } from '../security/audit.service';
 import { getEnvConfig } from '../common/config/env';
+import { RazorpayGatewayService } from '../payments/razorpay-gateway.service';
 
 @Injectable()
 export class ShopsService {
@@ -21,6 +22,7 @@ export class ShopsService {
     private readonly storage: StorageService,
     private readonly scanner: MalwareScannerService,
     private readonly audit: AuditService,
+    private readonly gateway: RazorpayGatewayService,
   ) {}
 
   async listPublicPilotShops() {
@@ -133,6 +135,7 @@ export class ShopsService {
       agentOnline,
       shopUrl,
       qrDataUrl,
+      gateway: this.gateway.getStatus(),
       pricing: this.formatPricingRow(pricingRes.rows[0]),
       printers: printersRes.rows,
     };

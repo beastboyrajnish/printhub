@@ -21,7 +21,7 @@ export type OrderStatus =
   | 'print_failed'
   | 'expired';
 
-export type PaymentMethod = 'upi' | 'cash';
+export type PaymentMethod = 'upi' | 'cash' | 'razorpay';
 export type PaymentVerificationStatus =
   | 'unpaid'
   | 'reported'

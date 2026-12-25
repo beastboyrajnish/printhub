@@ -11,8 +11,10 @@ import {
   AlertTriangle,
   RefreshCw,
   QrCode,
+  CreditCard,
 } from 'lucide-react';
 import { apiFetch, API_URL } from '@/lib/api';
+import { openRazorpayCheckoutModal } from '@/lib/razorpay';
 import { BrandLogo } from '@/components/BrandLogo';
 import { StatusBadge } from '@/components/StatusBadge';
 
@@ -25,7 +27,7 @@ interface TrackedOrderResponse {
     rejectionReason: string | null;
     totalAmount: number;
     platformFee: number;
-    paymentMethod: 'upi' | 'cash';
+    paymentMethod: 'upi' | 'cash' | 'razorpay';
     paymentStatus: string;
     createdAt: string;
   };
@@ -43,6 +45,10 @@ interface TrackedOrderResponse {
     customerReference: string | null;
     verificationNote: string | null;
     refundInstructions: string | null;
+    providerName?: string | null;
+    gatewayOrderId?: string | null;
+    gatewayPaymentId?: string | null;
+    gatewayRefundId?: string | null;
   };
   items: Array<{
     id: string;
@@ -80,6 +86,79 @@ export default function TrackOrderPage({
   const [complaintDesc, setComplaintDesc] = useState('');
   const [complaintContact, setComplaintContact] = useState('');
   const [complaintSent, setComplaintSent] = useState(false);
+
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [simGatewayOrderId, setSimGatewayOrderId] = useState<string | null>(null);
+
+  async function handleStartRazorpayPayment() {
+    setPayBusy(true);
+    setPayError(null);
+    try {
+      const rzOrder = await apiFetch<{
+        gatewayOrderId: string;
+        amountPaise: number;
+        keyId: string | null;
+        isSimulated: boolean;
+        orderCode: string;
+        shopName: string;
+      }>(`/payments/track/${token}/razorpay/order`, {
+        method: 'POST',
+      });
+
+      if (rzOrder.isSimulated) {
+        setSimGatewayOrderId(rzOrder.gatewayOrderId);
+        setPayBusy(false);
+        return;
+      }
+
+      if (!rzOrder.keyId) {
+        throw new Error('Razorpay key missing on server.');
+      }
+
+      await openRazorpayCheckoutModal({
+        keyId: rzOrder.keyId,
+        amountPaise: rzOrder.amountPaise,
+        gatewayOrderId: rzOrder.gatewayOrderId,
+        name: rzOrder.shopName || 'Print Hub',
+        description: `Print Order ${rzOrder.orderCode}`,
+        onSuccess: async (resp) => {
+          await apiFetch(`/payments/track/${token}/razorpay/verify`, {
+            method: 'POST',
+            body: JSON.stringify({
+              gatewayOrderId: resp.razorpay_order_id,
+              gatewayPaymentId: resp.razorpay_payment_id,
+              signature: resp.razorpay_signature,
+            }),
+          });
+          await fetchOrder();
+        },
+        onDismiss: () => setPayBusy(false),
+      });
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : 'Unable to start Razorpay checkout.');
+    } finally {
+      setPayBusy(false);
+    }
+  }
+
+  async function handleConfirmSimulatedPayment() {
+    if (!simGatewayOrderId) return;
+    setPayBusy(true);
+    setPayError(null);
+    try {
+      await apiFetch(`/payments/track/${token}/razorpay/simulate`, {
+        method: 'POST',
+        body: JSON.stringify({ gatewayOrderId: simGatewayOrderId }),
+      });
+      setSimGatewayOrderId(null);
+      await fetchOrder();
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : 'Simulation failed.');
+    } finally {
+      setPayBusy(false);
+    }
+  }
 
   async function fetchOrder() {
     try {
@@ -234,6 +313,77 @@ export default function TrackOrderPage({
             </div>
           )}
         </div>
+
+        {/* Razorpay Automatic Payment Card */}
+        {order.paymentMethod === 'razorpay' &&
+          !['rejected', 'cancelled', 'expired'].includes(order.status) && (
+            <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <CreditCard className="h-5 w-5 text-blue-600" />
+                  Online Payment — ₹{order.totalAmount.toFixed(2)}
+                </h2>
+                <StatusBadge value={order.paymentStatus} />
+              </div>
+
+              {order.paymentStatus === 'verified' ? (
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                  <strong>Payment Verified Automatically</strong>
+                  {payment.gatewayPaymentId ? ` (Payment ID: ${payment.gatewayPaymentId})` : ''}. Your order is processed without manual verification delay.
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <p className="text-xs text-slate-600">
+                    Complete payment via Razorpay (UPI, GPay, PhonePe, Cards, Netbanking) to start printing automatically.
+                  </p>
+                  {payError && (
+                    <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+                      {payError}
+                    </div>
+                  )}
+                  {simGatewayOrderId ? (
+                    <div className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                      <p className="font-bold">
+                        Razorpay Test Simulator (Order: {simGatewayOrderId})
+                      </p>
+                      <p>
+                        Live/Test Razorpay keys are not set in `.env`; click below to complete HMAC-signed test verification.
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={payBusy}
+                          onClick={handleConfirmSimulatedPayment}
+                          className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          {payBusy ? 'Verifying...' : `Confirm Test Pay ₹${order.totalAmount.toFixed(2)}`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSimGatewayOrderId(null)}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-700"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={payBusy}
+                      onClick={handleStartRazorpayPayment}
+                      className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      <CreditCard className="h-4 w-4" />
+                      {payBusy
+                        ? 'Opening Checkout...'
+                        : `Pay ₹${order.totalAmount.toFixed(2)} Now`}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
         {/* UPI QR Display (when paying via UPI) */}
         {order.paymentMethod === 'upi' &&

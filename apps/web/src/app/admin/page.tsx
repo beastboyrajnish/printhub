@@ -45,7 +45,19 @@ export default function AdminDashboardPage() {
     failedJobs: [],
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [paymentsData, setPaymentsData] = useState<{ customerPayments: any[]; subscriptionPayments: any[] }>({
+  const [paymentsData, setPaymentsData] = useState<{
+    gatewayStatus?: {
+      provider: string;
+      configured: boolean;
+      available: boolean;
+      mode: string;
+      keyId: string | null;
+      webhookConfigured: boolean;
+    };
+    gatewayEvents?: any[];
+    customerPayments: any[];
+    subscriptionPayments: any[];
+  }>({
     customerPayments: [],
     subscriptionPayments: [],
   });
@@ -147,6 +159,19 @@ export default function AdminDashboardPage() {
       method: 'POST',
       token,
       body: JSON.stringify({ extraDays: Number(daysStr) }),
+    });
+    loadAll(token);
+  }
+
+  async function triggerAdminRefund(orderId: string, orderCode: string) {
+    if (!token) return;
+    const note =
+      prompt(`Refund note for ${orderCode} (optional):`, 'Refunded by Admin') ||
+      undefined;
+    await apiFetch(`/admin/payments/${orderId}/refund`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ note }),
     });
     loadAll(token);
   }
@@ -478,6 +503,67 @@ export default function AdminDashboardPage() {
 
         {tab === 'payments' && (
           <div className="space-y-6">
+            {/* Automatic Payment Gateway Configuration & Webhook Status */}
+            <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Razorpay Automatic Payment Gateway
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Handles Shopkeeper ₹199/mo subscriptions, Customer online orders, signed webhooks, and automatic refunds.
+                  </p>
+                </div>
+                <StatusBadge
+                  value={
+                    paymentsData.gatewayStatus?.mode === 'live'
+                      ? 'active'
+                      : paymentsData.gatewayStatus?.available
+                        ? 'trial'
+                        : 'suspended'
+                  }
+                />
+              </div>
+              <div className="mt-3 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
+                <div>
+                  <span className="text-slate-500">Mode</span>
+                  <p className="font-bold uppercase text-slate-900">
+                    {paymentsData.gatewayStatus?.mode || 'unconfigured'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-500">Key ID</span>
+                  <p className="font-mono font-semibold text-slate-900">
+                    {paymentsData.gatewayStatus?.keyId || 'Not set'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-500">Webhook Secret</span>
+                  <p className="font-semibold text-slate-900">
+                    {paymentsData.gatewayStatus?.webhookConfigured
+                      ? 'Configured'
+                      : 'Not set'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-500">Auto Refund</span>
+                  <p className="font-semibold text-slate-900">
+                    {paymentsData.gatewayStatus?.available ? 'Enabled' : 'Disabled'}
+                  </p>
+                </div>
+              </div>
+              {!paymentsData.gatewayStatus?.configured && (
+                <p className="mt-2.5 text-[11px] text-amber-800">
+                  To process live money on Render, set{' '}
+                  <code className="font-mono font-semibold">RAZORPAY_KEY_ID</code>,{' '}
+                  <code className="font-mono font-semibold">RAZORPAY_KEY_SECRET</code>, and{' '}
+                  <code className="font-mono font-semibold">RAZORPAY_WEBHOOK_SECRET</code>{' '}
+                  in Render Environment and point Razorpay Webhook URL to{' '}
+                  <code className="font-mono">/payments/webhook/razorpay</code>.
+                </p>
+              )}
+            </div>
+
             <div>
               <h2 className="text-lg font-bold text-slate-900">
                 Shop Subscription Payments (₹199/mo)
@@ -488,7 +574,8 @@ export default function AdminDashboardPage() {
                     <tr>
                       <th className="px-4 py-2.5">Shop</th>
                       <th className="px-4 py-2.5">Amount</th>
-                      <th className="px-4 py-2.5">Reference</th>
+                      <th className="px-4 py-2.5">Gateway</th>
+                      <th className="px-4 py-2.5">Reference / Payment ID</th>
                       <th className="px-4 py-2.5">Status</th>
                       <th className="px-4 py-2.5">Paid At</th>
                     </tr>
@@ -496,7 +583,7 @@ export default function AdminDashboardPage() {
                   <tbody className="divide-y divide-slate-100">
                     {paymentsData.subscriptionPayments.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                        <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                           No subscription payments yet (shops are on 15-day free trial).
                         </td>
                       </tr>
@@ -505,7 +592,8 @@ export default function AdminDashboardPage() {
                         <tr key={sp.id}>
                           <td className="px-4 py-2.5 font-semibold">{sp.shop_name}</td>
                           <td className="px-4 py-2.5">₹{sp.amount_inr}</td>
-                          <td className="px-4 py-2.5">{sp.payment_reference}</td>
+                          <td className="px-4 py-2.5 uppercase">{sp.provider_name || 'manual'}</td>
+                          <td className="px-4 py-2.5 font-mono text-[11px]">{sp.payment_reference}</td>
                           <td className="px-4 py-2.5"><StatusBadge value={sp.status} /></td>
                           <td className="px-4 py-2.5">{new Date(sp.paid_at).toLocaleString()}</td>
                         </tr>
@@ -527,8 +615,9 @@ export default function AdminDashboardPage() {
                       <th className="px-4 py-2.5">Order</th>
                       <th className="px-4 py-2.5">Shop</th>
                       <th className="px-4 py-2.5">Amount</th>
-                      <th className="px-4 py-2.5">Method</th>
-                      <th className="px-4 py-2.5">Verification</th>
+                      <th className="px-4 py-2.5">Method / Gateway</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -537,8 +626,35 @@ export default function AdminDashboardPage() {
                         <td className="px-4 py-2.5 font-semibold">{cp.order_code}</td>
                         <td className="px-4 py-2.5">{cp.shop_name}</td>
                         <td className="px-4 py-2.5">₹{cp.amount}</td>
-                        <td className="px-4 py-2.5 uppercase">{cp.payment_method}</td>
+                        <td className="px-4 py-2.5">
+                          <span className="uppercase font-semibold">{cp.payment_method}</span>
+                          {cp.gateway_payment_id && (
+                            <p className="font-mono text-[10px] text-slate-500">
+                              {cp.gateway_payment_id}
+                            </p>
+                          )}
+                          {cp.gateway_refund_id && (
+                            <p className="font-mono text-[10px] text-purple-700">
+                              Refund: {cp.gateway_refund_id}
+                            </p>
+                          )}
+                        </td>
                         <td className="px-4 py-2.5"><StatusBadge value={cp.verification_status} /></td>
+                        <td className="px-4 py-2.5">
+                          {((cp.payment_method === 'razorpay' &&
+                            cp.verification_status === 'verified') ||
+                            cp.verification_status === 'refund_pending') && (
+                            <button
+                              type="button"
+                              onClick={() => triggerAdminRefund(cp.order_id, cp.order_code)}
+                              className="rounded border border-purple-200 bg-purple-50 px-2.5 py-1 text-[11px] font-semibold text-purple-700 hover:bg-purple-100"
+                            >
+                              {cp.payment_method === 'razorpay'
+                                ? 'Auto Refund'
+                                : 'Mark Refunded'}
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

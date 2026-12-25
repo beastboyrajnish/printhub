@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -6,10 +7,12 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { DatabaseService } from '../database/database.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../security/audit.service';
 import { getEnvConfig } from '../common/config/env';
+import { RazorpayGatewayService } from '../payments/razorpay-gateway.service';
 
 @Injectable()
 export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
@@ -21,6 +24,7 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
     private readonly db: DatabaseService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly gateway: RazorpayGatewayService,
   ) {}
 
   onModuleInit(): void {
@@ -50,6 +54,7 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
     return {
       subscription: subRes.rows[0],
       payments: paymentsRes.rows,
+      gatewayStatus: this.gateway.getStatus(),
       planDetails: {
         name: 'Print Hub Shop Plan',
         priceInr: this.env.subscriptionPriceInr,
@@ -57,6 +62,169 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
         customerPlatformFeeInr: 0,
       },
     };
+  }
+
+  async createSubscriptionRazorpayOrder(shopId: string) {
+    const subRes = await this.db.query<{
+      id: string;
+      monthly_price_inr: string;
+      shop_name: string;
+      contact_email: string | null;
+      contact_phone: string | null;
+    }>(
+      `SELECT sub.id, sub.monthly_price_inr, s.name AS shop_name, s.contact_email, s.contact_phone
+       FROM subscriptions sub
+       JOIN shops s ON s.id = sub.shop_id
+       WHERE sub.shop_id = $1`,
+      [shopId],
+    );
+    if (subRes.rowCount === 0) {
+      throw new NotFoundException('Subscription not found.');
+    }
+    const sub = subRes.rows[0];
+    const amountInr = Number(sub.monthly_price_inr || this.env.subscriptionPriceInr);
+
+    const rzOrder = await this.gateway.createOrder({
+      amountInr,
+      receipt: `sub_${sub.id.slice(0, 8)}_${Date.now().toString(36)}`,
+      notes: {
+        kind: 'shop_subscription',
+        shopId,
+        subscriptionId: sub.id,
+      },
+    });
+
+    return {
+      ...rzOrder,
+      amountInr,
+      shopName: sub.shop_name,
+      contactEmail: sub.contact_email,
+      contactPhone: sub.contact_phone,
+    };
+  }
+
+  async simulateRazorpaySubscription(
+    shopId: string,
+    actorId: string,
+    gatewayOrderId: string,
+  ) {
+    if (this.gateway.getStatus().mode !== 'simulator') {
+      throw new ForbiddenException(
+        'Test simulator is disabled when live/test Razorpay keys are active or in production.',
+      );
+    }
+    const gatewayPaymentId = `pay_sim_${crypto.randomBytes(8).toString('hex')}`;
+    const signature = this.gateway.signSimulatedCheckout(
+      gatewayOrderId,
+      gatewayPaymentId,
+    );
+    return this.verifyRazorpaySubscription(shopId, actorId, {
+      gatewayOrderId,
+      gatewayPaymentId,
+      signature,
+    });
+  }
+
+  async verifyRazorpaySubscription(
+    shopId: string,
+    actorId: string,
+    dto: {
+      gatewayOrderId: string;
+      gatewayPaymentId: string;
+      signature: string;
+    },
+  ) {
+    if (!this.gateway.verifyCheckoutSignature(dto)) {
+      throw new BadRequestException('Invalid Razorpay subscription payment signature.');
+    }
+
+    const subRes = await this.db.query<{
+      id: string;
+      current_period_end: string | null;
+      monthly_price_inr: string;
+    }>(
+      `SELECT id, current_period_end, monthly_price_inr FROM subscriptions WHERE shop_id = $1`,
+      [shopId],
+    );
+    if (subRes.rowCount === 0) {
+      throw new NotFoundException('Subscription not found.');
+    }
+    const sub = subRes.rows[0];
+
+    // Idempotent check
+    const existing = await this.db.query(
+      `SELECT 1 FROM subscription_payments WHERE gateway_payment_id = $1`,
+      [dto.gatewayPaymentId],
+    );
+    if (existing.rowCount && existing.rowCount > 0) {
+      return this.getForShop(shopId);
+    }
+
+    const amount = Number(sub.monthly_price_inr || this.env.subscriptionPriceInr);
+    const providerName = dto.gatewayOrderId.startsWith('order_sim_')
+      ? 'razorpay_simulator'
+      : 'razorpay';
+
+    await this.db.withTransaction(async (client) => {
+      const startFrom =
+        sub.current_period_end && new Date(sub.current_period_end) > new Date()
+          ? new Date(sub.current_period_end)
+          : new Date();
+      const periodEnd = new Date(startFrom);
+      periodEnd.setDate(periodEnd.getDate() + 30);
+
+      await client.query(
+        `UPDATE subscriptions
+         SET status = 'active',
+             current_period_start = $2,
+             current_period_end = $3,
+             grace_ends_at = NULL,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [sub.id, startFrom.toISOString(), periodEnd.toISOString()],
+      );
+
+      await client.query(
+        `INSERT INTO subscription_payments (
+          subscription_id, shop_id, amount_inr, status, payment_reference,
+          provider_name, gateway_order_id, gateway_payment_id, gateway_signature,
+          period_start, period_end
+        ) VALUES ($1, $2, $3, 'paid', $4, $5, $6, $4, $7, $8, $9)`,
+        [
+          sub.id,
+          shopId,
+          amount,
+          dto.gatewayPaymentId,
+          providerName,
+          dto.gatewayOrderId,
+          dto.signature,
+          startFrom.toISOString(),
+          periodEnd.toISOString(),
+        ],
+      );
+
+      await client.query(
+        `UPDATE shops SET status = 'active', updated_at = NOW() WHERE id = $1 AND status = 'suspended'`,
+        [shopId],
+      );
+    });
+
+    await this.audit.log({
+      actorType: 'shopkeeper',
+      actorId,
+      shopId,
+      action: 'subscription.renewed_gateway',
+      resourceType: 'subscription',
+      resourceId: sub.id,
+      metadata: {
+        providerName,
+        amountInr: amount,
+        gatewayOrderId: dto.gatewayOrderId,
+        gatewayPaymentId: dto.gatewayPaymentId,
+      },
+    });
+
+    return this.getForShop(shopId);
   }
 
   async renewSubscription(

@@ -90,6 +90,15 @@ export class AdminController {
     return this.admin.listAllPayments();
   }
 
+  @Post('payments/:orderId/refund')
+  refundPayment(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('orderId') orderId: string,
+    @Body() body?: { note?: string },
+  ) {
+    return this.admin.refundOrderPayment(orderId, user.sub, body?.note);
+  }
+
   @Get('complaints')
   listComplaints() {
     return this.admin.listComplaints();

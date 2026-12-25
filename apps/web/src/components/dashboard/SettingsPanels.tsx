@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { ShopPricingConfig } from '@printhub/shared';
 import { apiFetch } from '@/lib/api';
+import { GatewayStatus, openRazorpayCheckoutModal } from '@/lib/razorpay';
 import { StatusBadge } from '@/components/StatusBadge';
 
 export function PricingSettingsPanel({
@@ -507,20 +508,105 @@ export function SubscriptionPanel({
   onReload: () => void;
 }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [details, setDetails] = useState<{ payments: any[]; planDetails: any } | null>(null);
+  const [details, setDetails] = useState<{ payments: any[]; planDetails: any; gatewayStatus?: GatewayStatus } | null>(null);
   const [refInput, setRefInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [payMsg, setPayMsg] = useState<string | null>(null);
+  const [payErr, setPayErr] = useState<string | null>(null);
+  const [simOrderId, setSimOrderId] = useState<string | null>(null);
 
   React.useEffect(() => {
-    apiFetch<{ payments: unknown[]; planDetails: unknown }>('/subscriptions/me', {
+    apiFetch<{ payments: unknown[]; planDetails: unknown; gatewayStatus?: GatewayStatus }>('/subscriptions/me', {
       token,
     })
       .then(setDetails)
       .catch(() => {});
   }, [token, subscription]);
 
+  async function handleGatewayRenew() {
+    setBusy(true);
+    setPayErr(null);
+    setPayMsg(null);
+    try {
+      const rzOrder = await apiFetch<{
+        gatewayOrderId: string;
+        amountPaise: number;
+        amountInr: number;
+        keyId: string | null;
+        isSimulated: boolean;
+        shopName: string;
+        contactEmail: string | null;
+        contactPhone: string | null;
+      }>('/subscriptions/me/razorpay/order', {
+        method: 'POST',
+        token,
+      });
+
+      if (rzOrder.isSimulated) {
+        setSimOrderId(rzOrder.gatewayOrderId);
+        setBusy(false);
+        return;
+      }
+
+      if (!rzOrder.keyId) {
+        throw new Error('Razorpay keys are not configured on the server.');
+      }
+
+      await openRazorpayCheckoutModal({
+        keyId: rzOrder.keyId,
+        amountPaise: rzOrder.amountPaise,
+        gatewayOrderId: rzOrder.gatewayOrderId,
+        name: 'Print Hub Subscription',
+        description: `${rzOrder.shopName} — Monthly Plan (30 Days)`,
+        prefill: {
+          email: rzOrder.contactEmail || undefined,
+          contact: rzOrder.contactPhone || undefined,
+        },
+        onSuccess: async (resp) => {
+          await apiFetch('/subscriptions/me/razorpay/verify', {
+            method: 'POST',
+            token,
+            body: JSON.stringify({
+              gatewayOrderId: resp.razorpay_order_id,
+              gatewayPaymentId: resp.razorpay_payment_id,
+              signature: resp.razorpay_signature,
+            }),
+          });
+          setPayMsg('Subscription renewed for 30 days via Razorpay!');
+          onReload();
+        },
+        onDismiss: () => setBusy(false),
+      });
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Unable to start Razorpay payment.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmSimRenew() {
+    if (!simOrderId) return;
+    setBusy(true);
+    setPayErr(null);
+    try {
+      await apiFetch('/subscriptions/me/razorpay/simulate', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ gatewayOrderId: simOrderId }),
+      });
+      setSimOrderId(null);
+      setPayMsg('Subscription activated for 30 days (Razorpay Test Simulator).');
+      onReload();
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Simulation failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleRenew() {
     setBusy(true);
+    setPayErr(null);
     try {
       await apiFetch('/subscriptions/me/renew', {
         method: 'POST',
@@ -528,7 +614,10 @@ export function SubscriptionPanel({
         body: JSON.stringify({ paymentReference: refInput }),
       });
       setRefInput('');
+      setPayMsg('Manual renewal recorded.');
       onReload();
+    } catch (err) {
+      setPayErr(err instanceof Error ? err.message : 'Renewal failed.');
     } finally {
       setBusy(false);
     }
@@ -574,21 +663,86 @@ export function SubscriptionPanel({
           </div>
         )}
 
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <input
-            type="text"
-            value={refInput}
-            onChange={(e) => setRefInput(e.target.value)}
-            placeholder="Payment Reference / UTR (Optional)"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <button
-            disabled={busy}
-            onClick={handleRenew}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            {busy ? 'Recording Renewal...' : 'Record ₹199 Monthly Renewal (30 Days)'}
-          </button>
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                Automatic Online Payment (Razorpay — UPI / Card / Netbanking)
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-600">
+                Gateway Mode:{' '}
+                <strong className="uppercase">
+                  {details?.gatewayStatus?.mode || 'checking'}
+                </strong>
+                {!details?.gatewayStatus?.available &&
+                  ' — Add RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in server environment.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy || !details?.gatewayStatus?.available}
+              onClick={handleGatewayRenew}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {busy ? 'Opening Checkout...' : 'Pay ₹199 Now via Razorpay'}
+            </button>
+          </div>
+
+          {simOrderId && (
+            <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+              <p className="font-bold">
+                Razorpay Test Simulator (Order: {simOrderId})
+              </p>
+              <p>
+                Server is running without live Razorpay keys; confirm below to verify HMAC signature and activate 30 days.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleConfirmSimRenew}
+                  className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  Confirm Test Payment (₹199)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSimOrderId(null)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {payMsg && (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              {payMsg}
+            </p>
+          )}
+          {payErr && (
+            <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+              {payErr}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+            <input
+              type="text"
+              value={refInput}
+              onChange={(e) => setRefInput(e.target.value)}
+              placeholder="Offline UTR / Manual Ref (Optional)"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <button
+              disabled={busy}
+              onClick={handleRenew}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Record Manual Renewal
+            </button>
+          </div>
         </div>
       </div>
 
@@ -601,7 +755,8 @@ export function SubscriptionPanel({
             <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
               <tr>
                 <th className="px-3 py-2">Amount</th>
-                <th className="px-3 py-2">Reference</th>
+                <th className="px-3 py-2">Provider</th>
+                <th className="px-3 py-2">Reference / Payment ID</th>
                 <th className="px-3 py-2">Period</th>
                 <th className="px-3 py-2">Status</th>
               </tr>
@@ -609,7 +764,7 @@ export function SubscriptionPanel({
             <tbody className="divide-y divide-slate-100">
               {!details?.payments?.length ? (
                 <tr>
-                  <td colSpan={4} className="px-3 py-4 text-center text-slate-500">
+                  <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
                     No subscription payments recorded yet.
                   </td>
                 </tr>
@@ -617,7 +772,10 @@ export function SubscriptionPanel({
                 details.payments.map((p) => (
                   <tr key={p.id}>
                     <td className="px-3 py-2 font-semibold">₹{p.amount_inr}</td>
-                    <td className="px-3 py-2">{p.payment_reference}</td>
+                    <td className="px-3 py-2 uppercase text-slate-600">
+                      {p.provider_name || 'manual'}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px]">{p.payment_reference}</td>
                     <td className="px-3 py-2">
                       {new Date(p.period_start).toLocaleDateString()} –{' '}
                       {new Date(p.period_end).toLocaleDateString()}

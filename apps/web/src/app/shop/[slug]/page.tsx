@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { optimizeImageFileForUpload } from '@/lib/canvasImage';
+import { GatewayStatus } from '@/lib/razorpay';
 import { BrandLogo } from '@/components/BrandLogo';
 import { PdfPreviewCanvas } from '@/components/PdfPreviewCanvas';
 import { ImageCropEditor } from '@/components/ImageCropEditor';
@@ -53,6 +54,7 @@ interface PublicShopDetail {
   isVerified: boolean;
   cashPolicy: 'before_printing' | 'at_pickup';
   agentOnline: boolean;
+  gateway?: GatewayStatus;
   pricing: ShopPricingConfig;
   printers: Array<{
     id: string;
@@ -131,7 +133,7 @@ export default function ShopQrPage({
   const [duplex, setDuplex] = useState<DuplexMode>('single');
   const [customerLabel, setCustomerLabel] = useState('');
   const [customerNote, setCustomerNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash'>('upi');
+  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash' | 'razorpay'>('cash');
 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -145,7 +147,11 @@ export default function ShopQrPage({
         const data = await apiFetch<PublicShopDetail>(`/shops/public/${slug}`);
         if (active) {
           setShop(data);
-          if (!data.hasUpiQr && !data.upiId) {
+          if (data.gateway?.available) {
+            setPaymentMethod('razorpay');
+          } else if (data.hasUpiQr || data.upiId) {
+            setPaymentMethod('upi');
+          } else {
             setPaymentMethod('cash');
           }
         }
@@ -1196,35 +1202,66 @@ export default function ShopQrPage({
                 <h3 className="text-sm font-bold text-slate-900">
                   4. Payment Method
                 </h3>
-                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                <div className="mt-2.5 grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    disabled={!shop.hasUpiQr && !shop.upiId}
-                    onClick={() => setPaymentMethod('upi')}
-                    className={`flex flex-col items-center gap-1 rounded-xl border p-3 text-xs font-semibold transition ${
-                      paymentMethod === 'upi'
+                    disabled={!shop.gateway?.available}
+                    onClick={() => setPaymentMethod('razorpay')}
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center text-xs font-semibold transition ${
+                      paymentMethod === 'razorpay'
                         ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
                         : 'border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40'
                     }`}
                   >
                     <CreditCard className="h-5 w-5" />
-                    Pay via UPI QR
+                    <span>Pay Online</span>
+                    <span className="text-[10px] font-normal text-slate-500">
+                      {shop.gateway?.mode === 'simulator'
+                        ? 'Razorpay Sim'
+                        : shop.gateway?.available
+                          ? 'UPI / Card'
+                          : 'Off'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!shop.hasUpiQr && !shop.upiId}
+                    onClick={() => setPaymentMethod('upi')}
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center text-xs font-semibold transition ${
+                      paymentMethod === 'upi'
+                        ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
+                        : 'border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40'
+                    }`}
+                  >
+                    <QrCode className="h-5 w-5" />
+                    <span>Shop UPI QR</span>
+                    <span className="text-[10px] font-normal text-slate-500">
+                      Scan QR
+                    </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('cash')}
-                    className={`flex flex-col items-center gap-1 rounded-xl border p-3 text-xs font-semibold transition ${
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center text-xs font-semibold transition ${
                       paymentMethod === 'cash'
                         ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
                         : 'border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <Banknote className="h-5 w-5" />
-                    Pay Cash
+                    <span>Pay Cash</span>
+                    <span className="text-[10px] font-normal text-slate-500">
+                      Counter
+                    </span>
                   </button>
                 </div>
 
-                {paymentMethod === 'upi' ? (
+                {paymentMethod === 'razorpay' ? (
+                  <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
+                    Automatic verification via Razorpay (UPI, GPay, PhonePe, Cards) for{' '}
+                    <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> — auto-refunded if rejected.
+                  </p>
+                ) : paymentMethod === 'upi' ? (
                   <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
                     After submitting, you&apos;ll see the shop&apos;s UPI QR code to
                     pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong>.

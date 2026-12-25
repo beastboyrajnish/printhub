@@ -1,13 +1,16 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { DatabaseService } from '../database/database.service';
 import { CryptoService } from '../security/crypto.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../security/audit.service';
 import { PrintersService } from '../printers/printers.service';
+import { RazorpayGatewayService } from './razorpay-gateway.service';
 
 export interface PaymentProviderAdapter {
   readonly providerName: string;
@@ -37,15 +40,535 @@ export class PaymentsService {
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly printers: PrintersService,
+    private readonly gateway: RazorpayGatewayService,
   ) {}
 
   getProviderInfo() {
+    const gw = this.gateway.getStatus();
     return {
-      providerName: this.defaultProvider.providerName,
-      supportsAutomaticVerification:
-        this.defaultProvider.supportsAutomaticVerification,
-      supportsAutomaticRefund: this.defaultProvider.supportsAutomaticRefund,
+      providerName: gw.available ? gw.provider : this.defaultProvider.providerName,
+      gateway: gw,
+      supportsAutomaticVerification: gw.supportsAutomaticVerification,
+      supportsAutomaticRefund: gw.supportsAutomaticRefund,
     };
+  }
+
+  async createCustomerRazorpayOrder(trackingToken: string) {
+    const tokenHash = this.crypto.hashToken(trackingToken);
+    const res = await this.db.query<{
+      id: string;
+      order_code: string;
+      shop_id: string;
+      shop_name: string;
+      customer_label: string;
+      payment_method: string;
+      payment_status: string;
+      status: string;
+      total_amount: string;
+    }>(
+      `SELECT o.id, o.order_code, o.shop_id, s.name AS shop_name, o.customer_label,
+              o.payment_method, o.payment_status, o.status, o.total_amount
+       FROM orders o
+       JOIN shops s ON s.id = o.shop_id
+       WHERE o.tracking_token_hash = $1`,
+      [tokenHash],
+    );
+    if (res.rowCount === 0) {
+      throw new NotFoundException('Order not found for this tracking link.');
+    }
+    const order = res.rows[0];
+    if (order.payment_method !== 'razorpay') {
+      throw new BadRequestException('Order is not configured for Razorpay online payment.');
+    }
+    if (order.payment_status === 'verified') {
+      throw new BadRequestException('Order payment is already verified.');
+    }
+    if (['rejected', 'cancelled', 'expired'].includes(order.status)) {
+      throw new BadRequestException('Cannot pay for a closed order.');
+    }
+
+    const amountInr = Number(order.total_amount);
+    const rzOrder = await this.gateway.createOrder({
+      amountInr,
+      receipt: order.order_code,
+      notes: {
+        kind: 'customer_order',
+        orderId: order.id,
+        orderCode: order.order_code,
+        shopId: order.shop_id,
+      },
+    });
+
+    await this.db.query(
+      `UPDATE payments
+       SET gateway_order_id = $2,
+           provider_name = $3,
+           updated_at = NOW()
+       WHERE order_id = $1`,
+      [
+        order.id,
+        rzOrder.gatewayOrderId,
+        rzOrder.isSimulated ? 'razorpay_simulator' : 'razorpay',
+      ],
+    );
+
+    return {
+      ...rzOrder,
+      orderCode: order.order_code,
+      shopName: order.shop_name,
+      customerLabel: order.customer_label,
+    };
+  }
+
+  async simulateCustomerRazorpayCheckout(
+    trackingToken: string,
+    gatewayOrderId: string,
+  ) {
+    if (this.gateway.getStatus().mode !== 'simulator') {
+      throw new ForbiddenException('Test simulator is disabled when live/test Razorpay keys are active or in production.');
+    }
+    const gatewayPaymentId = `pay_sim_${crypto.randomBytes(8).toString('hex')}`;
+    const signature = this.gateway.signSimulatedCheckout(
+      gatewayOrderId,
+      gatewayPaymentId,
+    );
+    return this.verifyCustomerRazorpayPayment(trackingToken, {
+      gatewayOrderId,
+      gatewayPaymentId,
+      signature,
+    });
+  }
+
+  async verifyCustomerRazorpayPayment(
+    trackingToken: string,
+    dto: {
+      gatewayOrderId: string;
+      gatewayPaymentId: string;
+      signature: string;
+    },
+  ) {
+    const tokenHash = this.crypto.hashToken(trackingToken);
+    const res = await this.db.query<{
+      id: string;
+      order_code: string;
+      shop_id: string;
+      payment_method: string;
+      payment_status: string;
+      status: string;
+      total_amount: string;
+      acceptance_mode: string;
+      gateway_order_id: string | null;
+      customer_label: string;
+    }>(
+      `SELECT o.id, o.order_code, o.shop_id, o.payment_method, o.payment_status, o.status,
+              o.total_amount, s.acceptance_mode, p.gateway_order_id, o.customer_label
+       FROM orders o
+       JOIN shops s ON s.id = o.shop_id
+       JOIN payments p ON p.order_id = o.id
+       WHERE o.tracking_token_hash = $1`,
+      [tokenHash],
+    );
+    if (res.rowCount === 0) {
+      throw new NotFoundException('Order not found for this tracking link.');
+    }
+    const order = res.rows[0];
+    if (order.payment_method !== 'razorpay') {
+      throw new BadRequestException('Order is not configured for Razorpay.');
+    }
+    if (order.payment_status === 'verified') {
+      return { ok: true, paymentStatus: 'verified', alreadyVerified: true };
+    }
+    if (
+      !order.gateway_order_id ||
+      order.gateway_order_id !== dto.gatewayOrderId
+    ) {
+      throw new BadRequestException('Razorpay order ID mismatch.');
+    }
+
+    const valid = this.gateway.verifyCheckoutSignature(dto);
+    if (!valid) {
+      throw new BadRequestException('Invalid Razorpay payment signature.');
+    }
+
+    return this.markOrderRazorpayVerified({
+      orderId: order.id,
+      orderCode: order.order_code,
+      shopId: order.shop_id,
+      acceptanceMode: order.acceptance_mode,
+      orderStatus: order.status,
+      totalAmount: Number(order.total_amount),
+      gatewayOrderId: dto.gatewayOrderId,
+      gatewayPaymentId: dto.gatewayPaymentId,
+      signature: dto.signature,
+      source: 'checkout_verify',
+    });
+  }
+
+  private async markOrderRazorpayVerified(params: {
+    orderId: string;
+    orderCode: string;
+    shopId: string;
+    acceptanceMode: string;
+    orderStatus: string;
+    totalAmount: number;
+    gatewayOrderId: string;
+    gatewayPaymentId: string;
+    signature: string | null;
+    source: 'checkout_verify' | 'webhook';
+  }) {
+    await this.db.withTransaction(async (client) => {
+      await client.query(
+        `UPDATE payments
+         SET verification_status = 'verified',
+             provider_reference = $2,
+             gateway_order_id = $3,
+             gateway_payment_id = $2,
+             gateway_signature = COALESCE($4, gateway_signature),
+             payment_timestamp = COALESCE(payment_timestamp, NOW()),
+             verification_timestamp = NOW(),
+             verification_note = $5,
+             updated_at = NOW()
+         WHERE order_id = $1`,
+        [
+          params.orderId,
+          params.gatewayPaymentId,
+          params.gatewayOrderId,
+          params.signature,
+          `Automatically verified via Razorpay (${params.source})`,
+        ],
+      );
+
+      await client.query(
+        `UPDATE orders
+         SET payment_status = 'verified',
+             status = CASE
+               WHEN status = 'payment_pending' AND $2 = 'auto' THEN 'accepted'
+               WHEN status = 'payment_pending' THEN 'pending'
+               ELSE status
+             END,
+             accepted_at = CASE
+               WHEN status = 'payment_pending' AND $2 = 'auto' THEN NOW()
+               ELSE accepted_at
+             END,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [params.orderId, params.acceptanceMode],
+      );
+    });
+
+    const autoAccepted =
+      params.acceptanceMode === 'auto' &&
+      ['payment_pending', 'pending'].includes(params.orderStatus);
+
+    if (autoAccepted) {
+      await this.printers.enqueueForOrder(params.orderId, params.shopId);
+    }
+
+    await Promise.all([
+      this.notifications.notifyShop({
+        shopId: params.shopId,
+        orderId: params.orderId,
+        severity: 'success',
+        title: `Paid Online — ${params.orderCode}`,
+        body: `₹${params.totalAmount.toFixed(2)} verified via Razorpay (${params.gatewayPaymentId}).`,
+        event: 'order.created',
+        payload: {
+          orderId: params.orderId,
+          orderCode: params.orderCode,
+          paymentMethod: 'razorpay',
+          paymentStatus: 'verified',
+          status: autoAccepted ? 'queued' : 'pending',
+        },
+      }),
+      this.notifications.notifyOrder({
+        shopId: params.shopId,
+        orderId: params.orderId,
+        orderCode: params.orderCode,
+        title: 'Online Payment Verified',
+        body: autoAccepted
+          ? 'Payment verified via Razorpay and your print job is queued.'
+          : 'Payment verified via Razorpay. Waiting for shopkeeper acceptance.',
+        event: 'order.updated',
+        payload: {
+          paymentStatus: 'verified',
+          status: autoAccepted ? 'queued' : 'pending',
+        },
+      }),
+      this.audit.log({
+        actorType: 'system',
+        shopId: params.shopId,
+        action: 'payment.razorpay_verified',
+        resourceType: 'order',
+        resourceId: params.orderId,
+        metadata: {
+          gatewayOrderId: params.gatewayOrderId,
+          gatewayPaymentId: params.gatewayPaymentId,
+          source: params.source,
+        },
+      }),
+    ]);
+
+    return {
+      ok: true,
+      paymentStatus: 'verified',
+      gatewayPaymentId: params.gatewayPaymentId,
+      autoAccepted,
+    };
+  }
+
+  async issueAutomaticRazorpayRefund(params: {
+    orderId: string;
+    shopId: string;
+    actorType: 'shopkeeper' | 'staff' | 'admin' | 'local_agent' | 'system';
+    actorId: string;
+    reason?: string;
+  }): Promise<{ refundId: string; refundInstructions: string }> {
+    const res = await this.db.query<{
+      order_code: string;
+      total_amount: string;
+      payment_method: string;
+      payment_status: string;
+      gateway_payment_id: string | null;
+      gateway_refund_id: string | null;
+    }>(
+      `SELECT o.order_code, o.total_amount, o.payment_method, o.payment_status,
+              p.gateway_payment_id, p.gateway_refund_id
+       FROM orders o
+       JOIN payments p ON p.order_id = o.id
+       WHERE o.id = $1 AND o.shop_id = $2`,
+      [params.orderId, params.shopId],
+    );
+    if (res.rowCount === 0) {
+      throw new NotFoundException('Order payment record not found.');
+    }
+    const row = res.rows[0];
+    if (row.payment_method !== 'razorpay' || !row.gateway_payment_id) {
+      throw new BadRequestException(
+        'Automatic gateway refund is only available for verified Razorpay payments.',
+      );
+    }
+    if (row.gateway_refund_id) {
+      return {
+        refundId: row.gateway_refund_id,
+        refundInstructions: `Automatic Razorpay refund already processed (Refund ID: ${row.gateway_refund_id}).`,
+      };
+    }
+
+    const amountInr = Number(row.total_amount);
+    const refund = await this.gateway.createRefund({
+      gatewayPaymentId: row.gateway_payment_id,
+      amountInr,
+      notes: {
+        orderId: params.orderId,
+        orderCode: row.order_code,
+        reason: (params.reason || 'Order rejected/refunded').slice(0, 120),
+      },
+    });
+
+    const noteText = `Automatic refund ₹${amountInr.toFixed(2)} initiated via Razorpay (Refund ID: ${refund.refundId}). Usually settles in 3–5 business days.`;
+
+    await this.db.withTransaction(async (client) => {
+      await client.query(
+        `UPDATE payments
+         SET verification_status = 'refunded',
+             gateway_refund_id = $2,
+             refund_instructions = $3,
+             verification_note = COALESCE($4, verification_note),
+             updated_at = NOW()
+         WHERE order_id = $1`,
+        [params.orderId, refund.refundId, noteText, params.reason || null],
+      );
+      await client.query(
+        `UPDATE orders SET payment_status = 'refunded', updated_at = NOW() WHERE id = $1`,
+        [params.orderId],
+      );
+    });
+
+    await this.audit.log({
+      actorType: params.actorType,
+      actorId: params.actorId,
+      shopId: params.shopId,
+      action: 'payment.razorpay_refunded',
+      resourceType: 'order',
+      resourceId: params.orderId,
+      metadata: {
+        refundId: refund.refundId,
+        gatewayPaymentId: row.gateway_payment_id,
+        amountInr,
+      },
+    });
+
+    return { refundId: refund.refundId, refundInstructions: noteText };
+  }
+
+  async adminRefundOrder(orderId: string, adminId: string, note?: string) {
+    const res = await this.db.query<{
+      id: string;
+      shop_id: string;
+      order_code: string;
+      payment_method: string;
+      payment_status: string;
+    }>(
+      `SELECT id, shop_id, order_code, payment_method, payment_status FROM orders WHERE id = $1`,
+      [orderId],
+    );
+    if (res.rowCount === 0) {
+      throw new NotFoundException('Order not found.');
+    }
+    const order = res.rows[0];
+    if (order.payment_method === 'razorpay' && order.payment_status === 'verified') {
+      const refunded = await this.issueAutomaticRazorpayRefund({
+        orderId: order.id,
+        shopId: order.shop_id,
+        actorType: 'admin',
+        actorId: adminId,
+        reason: note || 'Refunded by Platform Admin',
+      });
+      await this.notifications.notifyOrder({
+        shopId: order.shop_id,
+        orderId: order.id,
+        orderCode: order.order_code,
+        title: 'Automatic Refund Processed',
+        body: refunded.refundInstructions,
+        event: 'order.updated',
+        payload: { paymentStatus: 'refunded' },
+      });
+      return { ok: true, paymentStatus: 'refunded', refundId: refunded.refundId };
+    }
+    return this.markRefundCompleted(order.shop_id, order.id, adminId, note);
+  }
+
+  async handleRazorpayWebhook(
+    rawBody: Buffer | string,
+    signature: string | undefined,
+    payload: Record<string, unknown>,
+  ) {
+    if (!signature || !this.gateway.verifyWebhookSignature(rawBody, signature)) {
+      throw new ForbiddenException('Invalid Razorpay webhook signature.');
+    }
+
+    const eventType = String(payload.event || 'unknown');
+    const paymentEntity = (
+      (payload.payload as { payment?: { entity?: Record<string, unknown> } })
+        ?.payment?.entity || {}
+    );
+    const refundEntity = (
+      (payload.payload as { refund?: { entity?: Record<string, unknown> } })
+        ?.refund?.entity || {}
+    );
+    const gatewayOrderId = String(paymentEntity.order_id || '');
+    const gatewayPaymentId = String(paymentEntity.id || '');
+    const eventId =
+      String(payload.event_id || '') ||
+      `${eventType}:${gatewayPaymentId || refundEntity.id || crypto.createHash('sha256').update(rawBody).digest('hex').slice(0, 16)}`;
+
+    const ins = await this.db.query(
+      `INSERT INTO payment_gateway_events (provider, event_id, event_type, payload)
+       VALUES ('razorpay', $1, $2, $3::jsonb)
+       ON CONFLICT (event_id) DO NOTHING
+       RETURNING id`,
+      [eventId, eventType, JSON.stringify(payload)],
+    );
+    if (ins.rowCount === 0) {
+      return { ok: true, duplicate: true };
+    }
+
+    if (['payment.captured', 'order.paid'].includes(eventType) && gatewayOrderId && gatewayPaymentId) {
+      const notes = (paymentEntity.notes as Record<string, string>) || {};
+
+      if (notes.kind === 'shop_subscription' && notes.shopId) {
+        const subRes = await this.db.query<{
+          id: string;
+          current_period_end: string | null;
+          monthly_price_inr: string;
+        }>(
+          `SELECT id, current_period_end, monthly_price_inr FROM subscriptions WHERE shop_id = $1`,
+          [notes.shopId],
+        );
+        if (subRes.rowCount && subRes.rowCount > 0) {
+          const existingPay = await this.db.query(
+            `SELECT 1 FROM subscription_payments WHERE gateway_payment_id = $1`,
+            [gatewayPaymentId],
+          );
+          if (!existingPay.rowCount || existingPay.rowCount === 0) {
+            const sub = subRes.rows[0];
+            const amountInr = Number(sub.monthly_price_inr || 199);
+            const startFrom =
+              sub.current_period_end && new Date(sub.current_period_end) > new Date()
+                ? new Date(sub.current_period_end)
+                : new Date();
+            const periodEnd = new Date(startFrom);
+            periodEnd.setDate(periodEnd.getDate() + 30);
+
+            await this.db.withTransaction(async (client) => {
+              await client.query(
+                `UPDATE subscriptions
+                 SET status = 'active',
+                     current_period_start = $2,
+                     current_period_end = $3,
+                     grace_ends_at = NULL,
+                     updated_at = NOW()
+                 WHERE id = $1`,
+                [sub.id, startFrom.toISOString(), periodEnd.toISOString()],
+              );
+              await client.query(
+                `INSERT INTO subscription_payments (
+                  subscription_id, shop_id, amount_inr, status, payment_reference,
+                  provider_name, gateway_order_id, gateway_payment_id, period_start, period_end
+                ) VALUES ($1, $2, $3, 'paid', $4, 'razorpay', $5, $4, $6, $7)`,
+                [
+                  sub.id,
+                  notes.shopId,
+                  amountInr,
+                  gatewayPaymentId,
+                  gatewayOrderId,
+                  startFrom.toISOString(),
+                  periodEnd.toISOString(),
+                ],
+              );
+              await client.query(
+                `UPDATE shops SET status = 'active', updated_at = NOW() WHERE id = $1 AND status = 'suspended'`,
+                [notes.shopId],
+              );
+            });
+          }
+        }
+      } else {
+        const ordRes = await this.db.query<{
+          id: string;
+          order_code: string;
+          shop_id: string;
+          acceptance_mode: string;
+          status: string;
+          payment_status: string;
+          total_amount: string;
+        }>(
+          `SELECT o.id, o.order_code, o.shop_id, s.acceptance_mode, o.status, o.payment_status, o.total_amount
+           FROM payments p
+           JOIN orders o ON o.id = p.order_id
+           JOIN shops s ON s.id = o.shop_id
+           WHERE p.gateway_order_id = $1`,
+          [gatewayOrderId],
+        );
+        if (ordRes.rowCount && ordRes.rowCount > 0 && ordRes.rows[0].payment_status !== 'verified') {
+          const ord = ordRes.rows[0];
+          await this.markOrderRazorpayVerified({
+            orderId: ord.id,
+            orderCode: ord.order_code,
+            shopId: ord.shop_id,
+            acceptanceMode: ord.acceptance_mode,
+            orderStatus: ord.status,
+            totalAmount: Number(ord.total_amount),
+            gatewayOrderId,
+            gatewayPaymentId,
+            signature: null,
+            source: 'webhook',
+          });
+        }
+      }
+    }
+
+    return { ok: true, eventId, eventType };
   }
 
   /**

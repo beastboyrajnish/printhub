@@ -7,6 +7,7 @@ async function bootstrap() {
   const env = getEnvConfig();
   const app = await NestFactory.create(AppModule, {
     logger: ['error', 'warn', 'log'],
+    rawBody: true,
   });
 
   app.use(

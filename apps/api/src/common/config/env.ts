@@ -33,6 +33,10 @@ export interface AppEnvConfig {
   subscriptionPriceInr: number;
   subscriptionTrialDays: number;
   subscriptionDefaultGraceDays: number;
+  razorpayKeyId?: string;
+  razorpayKeySecret?: string;
+  razorpayWebhookSecret?: string;
+  razorpaySimulatedCheckout: boolean;
 }
 
 export function getEnvConfig(): AppEnvConfig {
@@ -87,5 +91,13 @@ export function getEnvConfig(): AppEnvConfig {
     subscriptionDefaultGraceDays: Number(
       process.env.SUBSCRIPTION_DEFAULT_GRACE_DAYS || 5,
     ),
+    razorpayKeyId: process.env.RAZORPAY_KEY_ID?.trim() || undefined,
+    razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET?.trim() || undefined,
+    razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET?.trim() || undefined,
+    razorpaySimulatedCheckout:
+      process.env.RAZORPAY_SIMULATED_CHECKOUT === 'true' ||
+      (process.env.NODE_ENV !== 'production' &&
+        process.env.RAZORPAY_SIMULATED_CHECKOUT !== 'false' &&
+        (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET)),
   };
 }

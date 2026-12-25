@@ -45,4 +45,53 @@ export class SubscriptionsController {
       body.paymentReference,
     );
   }
+
+  @Post('me/razorpay/order')
+  createRazorpayOrder(@CurrentUser() user: JwtUserPayload) {
+    if (user.role === 'staff' && !user.permissions?.manageSubscription) {
+      throw new ForbiddenException(
+        'Staff accounts cannot manage subscriptions unless authorized.',
+      );
+    }
+    return this.subscriptions.createSubscriptionRazorpayOrder(user.shopId!);
+  }
+
+  @Post('me/razorpay/verify')
+  verifyRazorpayOrder(
+    @CurrentUser() user: JwtUserPayload,
+    @Body()
+    body: {
+      gatewayOrderId: string;
+      gatewayPaymentId: string;
+      signature: string;
+    },
+  ) {
+    if (user.role === 'staff' && !user.permissions?.manageSubscription) {
+      throw new ForbiddenException(
+        'Staff accounts cannot manage subscriptions unless authorized.',
+      );
+    }
+    return this.subscriptions.verifyRazorpaySubscription(
+      user.shopId!,
+      user.sub,
+      body,
+    );
+  }
+
+  @Post('me/razorpay/simulate')
+  simulateRazorpayOrder(
+    @CurrentUser() user: JwtUserPayload,
+    @Body() body: { gatewayOrderId: string },
+  ) {
+    if (user.role === 'staff' && !user.permissions?.manageSubscription) {
+      throw new ForbiddenException(
+        'Staff accounts cannot manage subscriptions unless authorized.',
+      );
+    }
+    return this.subscriptions.simulateRazorpaySubscription(
+      user.shopId!,
+      user.sub,
+      body.gatewayOrderId,
+    );
+  }
 }

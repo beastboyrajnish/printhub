@@ -806,4 +806,114 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .expect(404);
     });
   });
+
+  describe('5. Automatic Razorpay Gateway (Customer Checkout, Shopkeeper Subscription, Admin & Refunds)', () => {
+    it('gates unverified Razorpay orders, verifies HMAC signature, auto-refunds on rejection, and renews subscriptions', async () => {
+      // 1. Customer submits order using Razorpay payment method -> stays payment_pending
+      const ordRes = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('document', samplePdf, {
+          filename: 'rzp-test.pdf',
+          contentType: 'application/pdf',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'Razorpay Customer',
+            templateType: 'normal',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            paymentMethod: 'razorpay',
+          }),
+        )
+        .expect(201);
+
+      expect(ordRes.body.status).toBe('payment_pending');
+      const token = ordRes.body.trackingToken;
+      const orderId = ordRes.body.orderId;
+
+      // Shopkeeper cannot accept/print unpaid Razorpay order
+      await request(app.getHttpServer())
+        .post(`/orders/${orderId}/accept`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(400);
+
+      // 2. Initiate Razorpay checkout order and reject tampered signature
+      const rzOrd = await request(app.getHttpServer())
+        .post(`/payments/track/${token}/razorpay/order`)
+        .expect(201);
+      expect(rzOrd.body.gatewayOrderId).toBeTruthy();
+
+      await request(app.getHttpServer())
+        .post(`/payments/track/${token}/razorpay/verify`)
+        .send({
+          gatewayOrderId: rzOrd.body.gatewayOrderId,
+          gatewayPaymentId: 'pay_tampered_123',
+          signature: 'invalid_signature',
+        })
+        .expect(400);
+
+      // 3. Complete valid HMAC-verified simulator checkout
+      const verifyRes = await request(app.getHttpServer())
+        .post(`/payments/track/${token}/razorpay/simulate`)
+        .send({ gatewayOrderId: rzOrd.body.gatewayOrderId })
+        .expect(201);
+      expect(verifyRes.body.paymentStatus).toBe('verified');
+
+      // 4. Rejecting verified Razorpay order triggers automatic refund
+      await request(app.getHttpServer())
+        .post(`/orders/${orderId}/reject`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ reason: 'Out of A4 paper' })
+        .expect(201);
+
+      const trackAfter = await request(app.getHttpServer())
+        .get(`/orders/track/${token}`)
+        .expect(200);
+      expect(trackAfter.body.order.paymentStatus).toBe('refunded');
+      expect(trackAfter.body.payment.gatewayRefundId).toBeTruthy();
+
+      // 5. Shopkeeper Subscription ₹199 checkout & HMAC verification
+      const subOrder = await request(app.getHttpServer())
+        .post('/subscriptions/me/razorpay/order')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(201);
+      expect(subOrder.body.amountPaise).toBe(19900);
+
+      await request(app.getHttpServer())
+        .post('/subscriptions/me/razorpay/verify')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({
+          gatewayOrderId: subOrder.body.gatewayOrderId,
+          gatewayPaymentId: 'pay_forged',
+          signature: 'bad_sig',
+        })
+        .expect(400);
+
+      const subSim = await request(app.getHttpServer())
+        .post('/subscriptions/me/razorpay/simulate')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .send({ gatewayOrderId: subOrder.body.gatewayOrderId })
+        .expect(201);
+      expect(subSim.body.subscription.status).toBe('active');
+      expect(subSim.body.payments[0].provider_name).toBe('razorpay_simulator');
+
+      // 6. Admin payments overview exposes gateway status & records
+      const adminPay = await request(app.getHttpServer())
+        .get('/admin/payments')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(adminPay.body.gatewayStatus.provider).toBe('razorpay');
+      expect(adminPay.body.subscriptionPayments.length).toBeGreaterThanOrEqual(1);
+
+      // 7. Webhook rejects forged signature
+      await request(app.getHttpServer())
+        .post('/payments/webhook/razorpay')
+        .set('x-razorpay-signature', 'forged')
+        .send({ event: 'payment.captured', payload: {} })
+        .expect(403);
+    });
+  });
 });
