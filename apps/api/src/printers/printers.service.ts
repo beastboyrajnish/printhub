@@ -375,7 +375,7 @@ export class PrintersService {
        FROM print_jobs pj
        JOIN orders o ON o.id = pj.order_id
        LEFT JOIN printers p ON p.id = pj.printer_id
-       WHERE pj.shop_id = $1
+       WHERE pj.shop_id = $1 AND pj.status != 'completed'
        ORDER BY pj.created_at DESC
        LIMIT 100`,
       [shopId],

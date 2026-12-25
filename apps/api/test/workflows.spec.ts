@@ -197,6 +197,25 @@ describe('Print Hub Complete End-to-End Workflows', () => {
       // Signed download after deletion returns 404
       await request(app.getHttpServer()).get(dlPath).expect(404);
 
+      // Completed/printed orders automatically leave Active Orders and Print Queue
+      const activeAfterPrint = await request(app.getHttpServer())
+        .get('/orders?bucket=active')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      expect(
+        activeAfterPrint.body.some((o: { id: string }) => o.id === orderRes.body.orderId),
+      ).toBe(false);
+
+      const queueAfterPrint = await request(app.getHttpServer())
+        .get('/printers/queue')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      expect(
+        queueAfterPrint.body.some(
+          (j: { order_id: string }) => j.order_id === orderRes.body.orderId,
+        ),
+      ).toBe(false);
+
       const postPrintTrack = await request(app.getHttpServer())
         .get(`/orders/track/${orderRes.body.trackingToken}`)
         .expect(200);

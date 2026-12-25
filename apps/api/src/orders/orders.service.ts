@@ -674,9 +674,9 @@ export class OrdersService {
     if (bucket === 'new') {
       filterSql = `AND o.status IN ('pending', 'payment_pending', 'awaiting_payment_verification')`;
     } else if (bucket === 'active') {
-      filterSql = `AND o.status IN ('accepted', 'queued', 'printing', 'printed', 'ready_for_pickup')`;
+      filterSql = `AND o.status IN ('accepted', 'queued', 'printing')`;
     } else if (bucket === 'completed') {
-      filterSql = `AND o.status IN ('collected')`;
+      filterSql = `AND o.status IN ('printed', 'ready_for_pickup', 'collected')`;
     } else if (bucket === 'failed') {
       filterSql = `AND o.status IN ('print_failed', 'rejected', 'cancelled', 'refund_pending', 'expired')`;
     }

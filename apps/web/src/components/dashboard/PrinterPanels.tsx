@@ -339,7 +339,7 @@ export function PrintQueuePanel({
         <div>
           <h2 className="text-base font-bold text-slate-900">Print Queue</h2>
           <p className="text-xs text-slate-500">
-            Jobs use unique idempotency UIDs to prevent duplicate printing when pausing or resuming.
+            Completed jobs leave the queue automatically with files deleted; idempotency UIDs prevent duplicate printing.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -349,7 +349,7 @@ export function PrintQueuePanel({
                 onClick={() => clearQueue('completed')}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Clear Completed / Failed
+                Clear Failed / Cancelled
               </button>
               <button
                 onClick={() => clearQueue('all')}

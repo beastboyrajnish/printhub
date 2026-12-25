@@ -401,9 +401,7 @@ export default function ShopkeeperDashboardPage() {
     ),
   );
   const activeOrders = orders.filter((o) =>
-    ['accepted', 'queued', 'printing', 'printed', 'ready_for_pickup'].includes(
-      o.status,
-    ),
+    ['accepted', 'queued', 'printing'].includes(o.status),
   );
   const failedOrders = orders.filter((o) =>
     ['print_failed', 'rejected', 'cancelled', 'refund_pending', 'expired'].includes(
@@ -768,26 +766,20 @@ export default function ShopkeeperDashboardPage() {
           {view === 'active_orders' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h1 className="text-xl font-bold text-slate-900">Active Orders</h1>
+                <div>
+                  <h1 className="text-xl font-bold text-slate-900">Active Orders</h1>
+                  <p className="text-xs text-slate-500">
+                    Completed jobs and their uploaded files are removed automatically once printing finishes.
+                  </p>
+                </div>
                 {activeOrders.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        clearOrderBucket('active_completed', 'all printed & ready orders')
-                      }
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      Clear Printed Orders
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => clearOrderBucket('active', 'all active orders')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Clear All
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => clearOrderBucket('active', 'all active orders')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Clear All
+                  </button>
                 )}
               </div>
               {renderOrderTable(
