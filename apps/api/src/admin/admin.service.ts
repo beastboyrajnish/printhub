@@ -1,12 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../security/audit.service';
+import { StorageService } from '../security/storage.service';
 
 @Injectable()
 export class AdminService {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly storage: StorageService,
   ) {}
 
   async getOverview() {
@@ -119,6 +121,63 @@ export class AdminService {
       metadata: { reason: reason || null },
     });
     return res.rows[0];
+  }
+
+  async deleteInactiveShop(shopId: string, adminId: string) {
+    const shopRes = await this.db.query<{
+      id: string;
+      name: string;
+      slug: string;
+      status: string;
+      logo_storage_key: string | null;
+      upi_qr_storage_key: string | null;
+    }>(
+      `SELECT id, name, slug, status, logo_storage_key, upi_qr_storage_key
+       FROM shops WHERE id = $1`,
+      [shopId],
+    );
+    if (shopRes.rowCount === 0) {
+      throw new NotFoundException('Shop not found.');
+    }
+    const shop = shopRes.rows[0];
+    if (shop.status === 'active') {
+      throw new BadRequestException(
+        'Cannot delete an active shop. Suspend the shop first before deleting.',
+      );
+    }
+
+    const activeFilesRes = await this.db.query<{ storage_key: string }>(
+      `SELECT storage_key FROM order_files WHERE shop_id = $1 AND deleted_at IS NULL`,
+      [shopId],
+    );
+    const keysToDelete: string[] = [];
+    if (shop.logo_storage_key) keysToDelete.push(shop.logo_storage_key);
+    if (shop.upi_qr_storage_key) keysToDelete.push(shop.upi_qr_storage_key);
+    for (const row of activeFilesRes.rows) {
+      keysToDelete.push(row.storage_key);
+    }
+
+    await this.db.query(`DELETE FROM shops WHERE id = $1`, [shopId]);
+
+    await Promise.all(
+      keysToDelete.map((k) => this.storage.deleteObject(k).catch(() => undefined)),
+    );
+
+    await this.audit.log({
+      actorType: 'admin',
+      actorId: adminId,
+      action: 'admin.shop_deleted',
+      resourceType: 'shop',
+      resourceId: shopId,
+      metadata: {
+        name: shop.name,
+        slug: shop.slug,
+        previousStatus: shop.status,
+        deletedStorageObjects: keysToDelete.length,
+      },
+    });
+
+    return { ok: true, deletedId: shopId, slug: shop.slug };
   }
 
   async listSubscriptions() {

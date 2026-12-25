@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -55,6 +56,14 @@ export class AdminController {
       user.sub,
       body.reason,
     );
+  }
+
+  @Delete('shops/:id')
+  deleteInactiveShop(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') shopId: string,
+  ) {
+    return this.admin.deleteInactiveShop(shopId, user.sub);
   }
 
   @Get('subscriptions')

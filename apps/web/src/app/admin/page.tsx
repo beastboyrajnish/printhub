@@ -13,6 +13,7 @@ import {
   FileWarning,
   Ban,
   CheckCircle2,
+  Trash2,
 } from 'lucide-react';
 import { ApiError, apiFetch, clearStoredAuth, getStoredAuth } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -118,6 +119,22 @@ export default function AdminDashboardPage() {
       method: 'POST',
       token,
       body: JSON.stringify({ status, reason }),
+    });
+    loadAll(token);
+  }
+
+  async function deleteShop(shopId: string, shopName: string) {
+    if (!token) return;
+    if (
+      !confirm(
+        `Permanently delete inactive shop "${shopName}" along with all its users, printers, orders, and files? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    await apiFetch(`/admin/shops/${shopId}`, {
+      method: 'DELETE',
+      token,
     });
     loadAll(token);
   }
@@ -312,6 +329,14 @@ export default function AdminDashboardPage() {
                             className="inline-flex items-center gap-1 rounded border border-emerald-200 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
                           >
                             Activate
+                          </button>
+                        )}
+                        {s.status !== 'active' && (
+                          <button
+                            onClick={() => deleteShop(s.id, s.name)}
+                            className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Delete
                           </button>
                         )}
                       </td>

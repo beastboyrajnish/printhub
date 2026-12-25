@@ -763,5 +763,47 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .set('Authorization', `Bearer ${shop1Token}`)
         .expect(404);
     });
+
+    it('allows admin to delete an inactive/suspended shop while blocking deletion of active shops', async () => {
+      const slug = `inactive-delete-test-${Date.now()}`;
+      const reg = await request(app.getHttpServer())
+        .post('/auth/register-shop')
+        .send({
+          fullName: 'Temp Shop Owner',
+          email: `${slug}@printhub.local`,
+          password: 'TempPassword@123',
+          shopName: 'Temp Inactive Shop',
+          slug,
+          address: 'Test Lane 1',
+          city: 'Pune',
+          contactPhone: '+91 90000 00001',
+        })
+        .expect(201);
+
+      const tempShopId = reg.body.user.shopId;
+
+      // Active shop cannot be deleted directly
+      await request(app.getHttpServer())
+        .delete(`/admin/shops/${tempShopId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(400);
+
+      // Suspend first, then delete succeeds cleanly
+      await request(app.getHttpServer())
+        .post(`/admin/shops/${tempShopId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'suspended', reason: 'No longer operating' })
+        .expect(201);
+
+      const delRes = await request(app.getHttpServer())
+        .delete(`/admin/shops/${tempShopId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(delRes.body.ok).toBe(true);
+
+      await request(app.getHttpServer())
+        .get(`/shops/public/${slug}`)
+        .expect(404);
+    });
   });
 });
