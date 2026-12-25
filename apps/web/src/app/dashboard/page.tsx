@@ -24,8 +24,9 @@ import {
   Volume2,
   VolumeX,
   ExternalLink,
+  Trash2,
 } from 'lucide-react';
-import { apiFetch, API_URL, clearStoredAuth, getStoredAuth } from '@/lib/api';
+import { ApiError, apiFetch, API_URL, clearStoredAuth, getStoredAuth } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
 import { StatusBadge } from '@/components/StatusBadge';
 import { OrderDetailModal } from '@/components/dashboard/OrderDetailModal';
@@ -109,17 +110,21 @@ export default function ShopkeeperDashboardPage() {
   >('unsupported');
   const [popupBusy, setPopupBusy] = useState(false);
   const [popupError, setPopupError] = useState<string | null>(null);
+  const [connectionWarning, setConnectionWarning] = useState<string | null>(null);
   const [actedOrderIds, setActedOrderIds] = useState<string[]>([]);
   const seenPendingIdsRef = useRef<Set<string>>(new Set());
   const lastOsNotifiedOrderIdRef = useRef<string | null>(null);
   const swRegRef = useRef<ServiceWorkerRegistration | null>(null);
   const soundEnabledRef = useRef(true);
+  const loadInFlightRef = useRef(false);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
   async function loadAll(token: string, role: string) {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
     try {
       const [meState, ordList, prnList, qList, notifList, rep] =
         await Promise.all([
@@ -130,6 +135,7 @@ export default function ShopkeeperDashboardPage() {
           apiFetch<unknown[]>('/notifications', { token }),
           apiFetch('/shops/me/reports', { token }),
         ]);
+      setConnectionWarning(null);
       setState(meState);
       setSoundEnabled(
         Boolean((meState as { shop: { sound_alerts_enabled: boolean } }).shop?.sound_alerts_enabled ?? true),
@@ -158,9 +164,19 @@ export default function ShopkeeperDashboardPage() {
         const st = await apiFetch<unknown[]>('/auth/staff', { token });
         setStaffList(st);
       }
-    } catch {
-      clearStoredAuth();
-      router.push('/login');
+    } catch (err) {
+      // Only force logout when backend genuinely rejects credentials (HTTP 401);
+      // transient network drops or server cold starts should keep the session intact.
+      if (err instanceof ApiError && err.status === 401) {
+        clearStoredAuth();
+        router.push('/login');
+        return;
+      }
+      setConnectionWarning(
+        'Server connection temporarily interrupted — staying signed in and retrying automatically.',
+      );
+    } finally {
+      loadInFlightRef.current = false;
     }
   }
 
@@ -416,10 +432,39 @@ export default function ShopkeeperDashboardPage() {
     { id: 'account', label: 'Account Settings', icon: <Settings className="h-4 w-4" /> },
   ];
 
+  async function deleteOrderItem(orderId: string, orderCode: string) {
+    if (!auth) return;
+    if (!confirm(`Delete order ${orderCode} and remove any remaining files?`)) {
+      return;
+    }
+    await apiFetch(`/orders/${orderId}`, {
+      method: 'DELETE',
+      token: auth.accessToken,
+    });
+    loadAll(auth.accessToken, auth.user.role);
+  }
+
+  async function clearOrderBucket(
+    bucket: 'active_completed' | 'active' | 'failed',
+    label: string,
+  ) {
+    if (!auth) return;
+    if (!confirm(`Clear ${label}? Any remaining customer files will also be permanently deleted.`)) {
+      return;
+    }
+    await apiFetch('/orders/clear', {
+      method: 'POST',
+      token: auth.accessToken,
+      body: JSON.stringify({ bucket }),
+    });
+    loadAll(auth.accessToken, auth.user.role);
+  }
+
   function renderOrderTable(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     list: any[],
     emptyText: string,
+    allowDelete = false,
   ) {
     return (
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -477,14 +522,32 @@ export default function ShopkeeperDashboardPage() {
                   </td>
                   <td className="px-4 py-3">
                     <StatusBadge value={o.status} />
+                    {typeof o.active_files_count === 'number' &&
+                      o.active_files_count === 0 && (
+                        <p className="mt-1 text-[10px] font-medium text-emerald-700">
+                          Files Deleted
+                        </p>
+                      )}
                   </td>
                   <td className="px-4 py-3">
-                    <button
-                      onClick={() => setSelectedOrderId(o.id)}
-                      className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                    >
-                      Open Details
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        onClick={() => setSelectedOrderId(o.id)}
+                        className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                      >
+                        Open Details
+                      </button>
+                      {allowDelete && (
+                        <button
+                          type="button"
+                          onClick={() => deleteOrderItem(o.id, o.order_code)}
+                          title="Delete order"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))
@@ -623,6 +686,11 @@ export default function ShopkeeperDashboardPage() {
         </header>
 
         <main className="flex-1 p-6">
+          {connectionWarning && (
+            <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
+              {connectionWarning}
+            </div>
+          )}
           {view === 'overview' && (
             <div className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -699,17 +767,63 @@ export default function ShopkeeperDashboardPage() {
 
           {view === 'active_orders' && (
             <div className="space-y-4">
-              <h1 className="text-xl font-bold text-slate-900">Active Orders</h1>
-              {renderOrderTable(activeOrders, 'No orders currently queued or printing.')}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="text-xl font-bold text-slate-900">Active Orders</h1>
+                {activeOrders.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        clearOrderBucket('active_completed', 'all printed & ready orders')
+                      }
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Clear Printed Orders
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => clearOrderBucket('active', 'all active orders')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Clear All
+                    </button>
+                  </div>
+                )}
+              </div>
+              {renderOrderTable(
+                activeOrders,
+                'No orders currently queued or printing.',
+                true,
+              )}
             </div>
           )}
 
           {view === 'failed_orders' && (
             <div className="space-y-4">
-              <h1 className="text-xl font-bold text-slate-900">
-                Failed, Rejected &amp; Refund-Pending Orders
-              </h1>
-              {renderOrderTable(failedOrders, 'No failed or rejected orders.')}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="text-xl font-bold text-slate-900">
+                  Failed, Rejected &amp; Refund-Pending Orders
+                </h1>
+                {failedOrders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      clearOrderBucket(
+                        'failed',
+                        'all failed, rejected & refund-pending orders',
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Clear All Old Orders
+                  </button>
+                )}
+              </div>
+              {renderOrderTable(
+                failedOrders,
+                'No failed or rejected orders.',
+                true,
+              )}
             </div>
           )}
 
@@ -842,22 +956,51 @@ export default function ShopkeeperDashboardPage() {
 
           {view === 'notifications' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h1 className="text-xl font-bold text-slate-900">
                   Desktop Notifications
                 </h1>
-                <button
-                  onClick={async () => {
-                    await apiFetch('/notifications/read-all', {
-                      method: 'PATCH',
-                      token: auth.accessToken,
-                    });
-                    loadAll(auth.accessToken, auth.user.role);
-                  }}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                >
-                  Mark All Read
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={async () => {
+                      await apiFetch('/notifications/read-all', {
+                        method: 'PATCH',
+                        token: auth.accessToken,
+                      });
+                      loadAll(auth.accessToken, auth.user.role);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Mark All Read
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await apiFetch('/notifications?scope=old', {
+                        method: 'DELETE',
+                        token: auth.accessToken,
+                      });
+                      loadAll(auth.accessToken, auth.user.role);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete Old
+                  </button>
+                  {notifications.length > 0 && (
+                    <button
+                      onClick={async () => {
+                        if (!confirm('Delete all notifications?')) return;
+                        await apiFetch('/notifications?scope=all', {
+                          method: 'DELETE',
+                          token: auth.accessToken,
+                        });
+                        loadAll(auth.accessToken, auth.user.role);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Clear All
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="space-y-2">
                 {notifications.length === 0 ? (
@@ -874,15 +1017,33 @@ export default function ShopkeeperDashboardPage() {
                           : 'border-blue-200 bg-blue-50/60'
                       }`}
                     >
-                      <div className="flex justify-between">
-                        <strong className="text-sm text-slate-900">
-                          {n.title}
-                        </strong>
-                        <span className="text-slate-500">
-                          {new Date(n.created_at).toLocaleString()}
-                        </span>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <strong className="text-sm text-slate-900">
+                            {n.title}
+                          </strong>
+                          <p className="mt-1 text-slate-700">{n.body}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="text-slate-500">
+                            {new Date(n.created_at).toLocaleString()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiFetch(`/notifications/${n.id}`, {
+                                method: 'DELETE',
+                                token: auth.accessToken,
+                              });
+                              loadAll(auth.accessToken, auth.user.role);
+                            }}
+                            title="Delete notification"
+                            className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <p className="mt-1 text-slate-700">{n.body}</p>
                     </div>
                   ))
                 )}

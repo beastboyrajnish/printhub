@@ -41,6 +41,30 @@ public sealed class LocalQueueStore
         {
             _state = new QueueState();
         }
+        SweepCompletedSpoolFiles();
+    }
+
+    private void SweepCompletedSpoolFiles()
+    {
+        try
+        {
+            if (!Directory.Exists(_tempPdfDir)) return;
+            var activePaths = new HashSet<string>(
+                _state.Jobs.Where(j => j.State != "Completed").Select(j => Path.GetFullPath(j.LocalPdfPath)),
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (var file in Directory.GetFiles(_tempPdfDir, "*.pdf"))
+            {
+                if (!activePaths.Contains(Path.GetFullPath(file)))
+                {
+                    SecureShredTempFile(file);
+                }
+            }
+        }
+        catch
+        {
+            // Best effort cleanup
+        }
     }
 
     private async Task PersistAsync()
@@ -91,6 +115,7 @@ public sealed class LocalQueueStore
         await _lock.WaitAsync();
         try
         {
+            SweepCompletedSpoolFiles();
             return _state.Jobs
                 .Where(j => j.State is "PendingPrint" or "PendingReport")
                 .OrderBy(j => j.CreatedAt)

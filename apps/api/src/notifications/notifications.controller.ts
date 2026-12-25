@@ -1,5 +1,6 @@
 import {
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -38,5 +39,18 @@ export class NotificationsController {
   @Patch('read-all')
   markAllRead(@CurrentUser() user: JwtUserPayload) {
     return this.notifications.markAllRead(user.shopId!);
+  }
+
+  @Delete(':id')
+  deleteOne(@CurrentUser() user: JwtUserPayload, @Param('id') id: string) {
+    return this.notifications.deleteOne(user.shopId!, id);
+  }
+
+  @Delete()
+  clearNotifications(
+    @CurrentUser() user: JwtUserPayload,
+    @Query('scope') scope?: 'old' | 'all',
+  ) {
+    return this.notifications.clearForShop(user.shopId!, scope === 'all' ? 'all' : 'old');
   }
 }

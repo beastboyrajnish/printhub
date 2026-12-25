@@ -685,6 +685,9 @@ export class OrdersService {
       `SELECT o.*,
               p.verification_status, p.customer_reference, p.verification_note, p.refund_instructions,
               pr.name AS selected_printer_name,
+              (SELECT COUNT(*)::int FROM order_files of
+               JOIN order_items oi ON oi.id = of.order_item_id
+               WHERE oi.order_id = o.id AND of.deleted_at IS NULL) AS active_files_count,
               (SELECT json_agg(json_build_object(
                 'id', oi.id,
                 'templateType', oi.template_type,
@@ -1027,5 +1030,91 @@ export class OrdersService {
     });
 
     return { ok: true, status: 'collected' };
+  }
+
+  async deleteOrder(
+    shopId: string,
+    orderId: string,
+    actorId: string,
+    actorRole: 'shopkeeper' | 'staff',
+  ) {
+    const existing = await this.db.query<{ id: string; order_code: string }>(
+      `SELECT id, order_code FROM orders WHERE id = $1 AND shop_id = $2`,
+      [orderId, shopId],
+    );
+    if (existing.rowCount === 0) {
+      throw new NotFoundException('Order not found.');
+    }
+
+    await this.cleanup.deleteOrderFilesImmediately(orderId, 'deleted_by_shop');
+
+    await this.db.query(`DELETE FROM orders WHERE id = $1 AND shop_id = $2`, [
+      orderId,
+      shopId,
+    ]);
+
+    await this.audit.log({
+      actorType: actorRole,
+      actorId,
+      shopId,
+      action: 'order.deleted',
+      resourceType: 'order',
+      resourceId: orderId,
+      metadata: { orderCode: existing.rows[0].order_code },
+    });
+
+    return { ok: true, deletedId: orderId };
+  }
+
+  async clearOrdersBucket(
+    shopId: string,
+    bucket: 'active_completed' | 'active' | 'failed',
+    actorId: string,
+    actorRole: 'shopkeeper' | 'staff',
+  ) {
+    let statuses: string[];
+    if (bucket === 'active_completed') {
+      statuses = ['printed', 'ready_for_pickup', 'collected'];
+    } else if (bucket === 'active') {
+      statuses = ['accepted', 'queued', 'printing', 'printed', 'ready_for_pickup'];
+    } else if (bucket === 'failed') {
+      statuses = [
+        'print_failed',
+        'rejected',
+        'cancelled',
+        'refund_pending',
+        'expired',
+      ];
+    } else {
+      throw new BadRequestException('Invalid order clear bucket.');
+    }
+
+    const targets = await this.db.query<{ id: string }>(
+      `SELECT id FROM orders WHERE shop_id = $1 AND status = ANY($2::text[])`,
+      [shopId, statuses],
+    );
+
+    const ids = targets.rows.map((r) => r.id);
+    for (const id of ids) {
+      await this.cleanup.deleteOrderFilesImmediately(id, `cleared_${bucket}`);
+    }
+
+    if (ids.length > 0) {
+      await this.db.query(
+        `DELETE FROM orders WHERE shop_id = $1 AND id = ANY($2::uuid[])`,
+        [shopId, ids],
+      );
+    }
+
+    await this.audit.log({
+      actorType: actorRole,
+      actorId,
+      shopId,
+      action: 'orders.bucket_cleared',
+      resourceType: 'order',
+      metadata: { bucket, deletedCount: ids.length },
+    });
+
+    return { ok: true, deletedCount: ids.length };
   }
 }

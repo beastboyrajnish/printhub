@@ -666,5 +666,83 @@ describe('Print Hub Complete End-to-End Workflows', () => {
       expect(res.decrypted.equals(payload)).toBe(true);
       expect(res.existsAfterDelete).toBe(false);
     });
+
+    it('deletes and clears old notifications, queue jobs, and orders along with their files', async () => {
+      // Create a sample order for shop 1 so we have an order, queue item (after accept), and notifications
+      const ordRes = await request(app.getHttpServer())
+        .post('/orders/shop/campus-copy-center')
+        .attach('document', samplePdf, {
+          filename: 'cleanup-check.pdf',
+          contentType: 'application/pdf',
+        })
+        .field(
+          'payload',
+          JSON.stringify({
+            customerLabel: 'Cleanup Check User',
+            templateType: 'normal',
+            copies: 1,
+            paperSize: 'A4',
+            colorMode: 'bw',
+            duplex: 'single',
+            paymentMethod: 'cash',
+          }),
+        )
+        .expect(201);
+
+      const orderId = ordRes.body.orderId;
+
+      await request(app.getHttpServer())
+        .post(`/orders/${orderId}/accept`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(201);
+
+      // Verify notifications list and delete-old + delete-one
+      const notifsBefore = await request(app.getHttpServer())
+        .get('/notifications')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      expect(notifsBefore.body.length).toBeGreaterThan(0);
+
+      const firstNotifId = notifsBefore.body[0].id;
+      await request(app.getHttpServer())
+        .delete(`/notifications/${firstNotifId}`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .patch('/notifications/read-all')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .delete('/notifications?scope=old')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+
+      // Verify print queue delete / clear endpoints
+      const qRes = await request(app.getHttpServer())
+        .get('/printers/queue')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      const jobRow = qRes.body.find((j: { order_id: string }) => j.order_id === orderId);
+      expect(jobRow).toBeTruthy();
+
+      await request(app.getHttpServer())
+        .delete(`/printers/queue/${jobRow.id}`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+
+      // Verify order delete purges order & encrypted files
+      const delOrder = await request(app.getHttpServer())
+        .delete(`/orders/${orderId}`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      expect(delOrder.body.ok).toBe(true);
+
+      await request(app.getHttpServer())
+        .get(`/orders/${orderId}`)
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(404);
+    });
   });
 });

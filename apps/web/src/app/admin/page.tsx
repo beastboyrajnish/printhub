@@ -14,7 +14,7 @@ import {
   Ban,
   CheckCircle2,
 } from 'lucide-react';
-import { apiFetch, clearStoredAuth, getStoredAuth } from '@/lib/api';
+import { ApiError, apiFetch, clearStoredAuth, getStoredAuth } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
 import { StatusBadge } from '@/components/StatusBadge';
 
@@ -73,9 +73,11 @@ export default function AdminDashboardPage() {
       setOrdersData(ord);
       setPaymentsData(pay);
       setComplaints(comp);
-    } catch {
-      clearStoredAuth();
-      router.push('/admin/login');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearStoredAuth();
+        router.push('/admin/login');
+      }
     } finally {
       setLoading(false);
     }

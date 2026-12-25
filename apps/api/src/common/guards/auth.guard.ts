@@ -2,6 +2,7 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { CryptoService } from '../../security/crypto.service';
@@ -22,9 +23,16 @@ export class AuthGuard implements CanActivate {
     }
 
     const token = authHeader.slice(7).trim();
+    let payload: ReturnType<CryptoService['verifyJwt']>;
     try {
-      const payload = this.crypto.verifyJwt(token);
-      const userRes = await this.db.query<{
+      payload = this.crypto.verifyJwt(token);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired session token.');
+    }
+
+    let userRes;
+    try {
+      userRes = await this.db.query<{
         id: string;
         email: string;
         role: 'shopkeeper' | 'staff' | 'admin';
@@ -37,23 +45,25 @@ export class AuthGuard implements CanActivate {
          WHERE id = $1`,
         [payload.sub],
       );
-
-      if (userRes.rowCount === 0 || !userRes.rows[0].is_active) {
-        throw new UnauthorizedException('Account is inactive or not found.');
-      }
-
-      const row = userRes.rows[0];
-      request.user = {
-        sub: row.id,
-        email: row.email,
-        role: row.role,
-        shopId: row.shop_id,
-        permissions: row.permissions || {},
-      };
-      return true;
-    } catch (err) {
-      if (err instanceof UnauthorizedException) throw err;
-      throw new UnauthorizedException('Invalid or expired session token.');
+    } catch {
+      // Transient DB / connection pool interruption should not force client logout (HTTP 401)
+      throw new ServiceUnavailableException(
+        'Database temporarily unavailable; please retry.',
+      );
     }
+
+    if (userRes.rowCount === 0 || !userRes.rows[0].is_active) {
+      throw new UnauthorizedException('Account is inactive or not found.');
+    }
+
+    const row = userRes.rows[0];
+    request.user = {
+      sub: row.id,
+      email: row.email,
+      role: row.role,
+      shopId: row.shop_id,
+      permissions: row.permissions || {},
+    };
+    return true;
   }
 }

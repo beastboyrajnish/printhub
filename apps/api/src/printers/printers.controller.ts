@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -90,5 +91,24 @@ export class PrintersController {
     @Param('jobId') jobId: string,
   ) {
     return this.printers.retryFailedJob(user.shopId!, jobId, user.sub);
+  }
+
+  @Post('queue/clear')
+  clearQueue(
+    @CurrentUser() user: JwtUserPayload,
+    @Body() body?: { scope?: 'completed' | 'all' },
+  ) {
+    return this.printers.clearQueueJobs(
+      user.shopId!,
+      body?.scope === 'all' ? 'all' : 'completed',
+    );
+  }
+
+  @Delete('queue/:jobId')
+  deleteQueueJob(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('jobId') jobId: string,
+  ) {
+    return this.printers.deleteQueueJob(user.shopId!, jobId);
   }
 }

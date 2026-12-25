@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Monitor, Plus, RefreshCw, KeyRound, Download } from 'lucide-react';
+import { Monitor, Plus, RefreshCw, KeyRound, Download, Trash2 } from 'lucide-react';
 import { API_URL, apiFetch } from '@/lib/api';
 import { StatusBadge } from '@/components/StatusBadge';
 
@@ -310,21 +310,62 @@ export function PrintQueuePanel({
     onReload();
   }
 
+  async function deleteJob(jobId: string) {
+    await apiFetch(`/printers/queue/${jobId}`, {
+      method: 'DELETE',
+      token,
+    });
+    onReload();
+  }
+
+  async function clearQueue(scope: 'completed' | 'all') {
+    if (
+      scope === 'all' &&
+      !confirm('Clear ALL print jobs from the queue?')
+    ) {
+      return;
+    }
+    await apiFetch('/printers/queue/clear', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ scope }),
+    });
+    onReload();
+  }
+
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-bold text-slate-900">Print Queue</h2>
           <p className="text-xs text-slate-500">
             Jobs use unique idempotency UIDs to prevent duplicate printing when pausing or resuming.
           </p>
         </div>
-        <button
-          onClick={onReload}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {queue.length > 0 && (
+            <>
+              <button
+                onClick={() => clearQueue('completed')}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Clear Completed / Failed
+              </button>
+              <button
+                onClick={() => clearQueue('all')}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Clear All
+              </button>
+            </>
+          )}
+          <button
+            onClick={onReload}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </button>
+        </div>
       </div>
 
       <div className="mt-4 overflow-x-auto">
@@ -356,6 +397,12 @@ export function PrintQueuePanel({
                   </td>
                   <td className="px-3 py-2.5">
                     <StatusBadge value={job.status} />
+                    {typeof job.active_files_count === 'number' &&
+                      job.active_files_count === 0 && (
+                        <p className="mt-1 text-[10px] font-medium text-emerald-700">
+                          Files Deleted
+                        </p>
+                      )}
                     {job.error_message && (
                       <p className="mt-1 text-[11px] text-rose-700">
                         {job.error_message}
@@ -378,14 +425,24 @@ export function PrintQueuePanel({
                   </td>
                   <td className="px-3 py-2.5 uppercase">{job.dispatch_mode}</td>
                   <td className="px-3 py-2.5">
-                    {['failed', 'paused'].includes(job.status) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {['failed', 'paused'].includes(job.status) && (
+                        <button
+                          onClick={() => retryJob(job.id)}
+                          className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                        >
+                          Re-queue Safely
+                        </button>
+                      )}
                       <button
-                        onClick={() => retryJob(job.id)}
-                        className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                        type="button"
+                        onClick={() => deleteJob(job.id)}
+                        title="Delete queue item"
+                        className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                       >
-                        Re-queue Safely
+                        <Trash2 className="h-3 w-3" /> Delete
                       </button>
-                    )}
+                    </div>
                   </td>
                 </tr>
               ))

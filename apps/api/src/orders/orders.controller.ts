@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Post,
@@ -165,5 +166,35 @@ export class OrdersController {
     @Param('id') orderId: string,
   ) {
     return this.orders.markCollected(user.shopId!, orderId, user.sub);
+  }
+
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('shopkeeper', 'staff')
+  @Post('clear')
+  clearBucket(
+    @CurrentUser() user: JwtUserPayload,
+    @Body() body: { bucket: 'active_completed' | 'active' | 'failed' },
+  ) {
+    return this.orders.clearOrdersBucket(
+      user.shopId!,
+      body.bucket,
+      user.sub,
+      user.role === 'staff' ? 'staff' : 'shopkeeper',
+    );
+  }
+
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('shopkeeper', 'staff')
+  @Delete(':id')
+  deleteOrder(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') orderId: string,
+  ) {
+    return this.orders.deleteOrder(
+      user.shopId!,
+      orderId,
+      user.sub,
+      user.role === 'staff' ? 'staff' : 'shopkeeper',
+    );
   }
 }

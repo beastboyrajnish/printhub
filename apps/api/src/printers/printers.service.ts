@@ -368,7 +368,10 @@ export class PrintersService {
     const res = await this.db.query(
       `SELECT pj.*, o.order_code, o.customer_label, o.status AS order_status,
               o.payment_method, o.payment_status, o.total_amount,
-              p.name AS printer_name, p.status AS printer_status, p.is_simulated
+              p.name AS printer_name, p.status AS printer_status, p.is_simulated,
+              (SELECT COUNT(*)::int FROM order_files of
+               JOIN order_items oi ON oi.id = of.order_item_id
+               WHERE oi.order_id = o.id AND of.deleted_at IS NULL) AS active_files_count
        FROM print_jobs pj
        JOIN orders o ON o.id = pj.order_id
        LEFT JOIN printers p ON p.id = pj.printer_id
@@ -471,5 +474,30 @@ export class PrintersService {
     );
 
     return updated.rows[0];
+  }
+
+  async deleteQueueJob(shopId: string, jobId: string) {
+    const res = await this.db.query<{ id: string; order_id: string; status: string }>(
+      `DELETE FROM print_jobs
+       WHERE id = $1 AND shop_id = $2
+       RETURNING id, order_id, status`,
+      [jobId, shopId],
+    );
+    if (res.rowCount === 0) {
+      throw new NotFoundException('Print job not found.');
+    }
+    return { ok: true, deletedId: res.rows[0].id };
+  }
+
+  async clearQueueJobs(shopId: string, scope: 'completed' | 'all' = 'completed') {
+    const whereClause =
+      scope === 'all'
+        ? ''
+        : `AND status IN ('completed', 'failed', 'cancelled')`;
+    const res = await this.db.query(
+      `DELETE FROM print_jobs WHERE shop_id = $1 ${whereClause}`,
+      [shopId],
+    );
+    return { ok: true, deletedCount: res.rowCount ?? 0 };
   }
 }

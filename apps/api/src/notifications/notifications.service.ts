@@ -97,4 +97,26 @@ export class NotificationsService {
     );
     return { ok: true };
   }
+
+  async deleteOne(shopId: string, notificationId: string) {
+    const res = await this.db.query(
+      `DELETE FROM notifications
+       WHERE id = $1 AND shop_id = $2 AND channel IN ('in_app', 'desktop')`,
+      [notificationId, shopId],
+    );
+    return { ok: true, deletedCount: res.rowCount ?? 0 };
+  }
+
+  async clearForShop(shopId: string, scope: 'old' | 'all' = 'old') {
+    const filterSql =
+      scope === 'all'
+        ? ''
+        : `AND (read_at IS NOT NULL OR created_at < NOW() - INTERVAL '24 hours')`;
+    const res = await this.db.query(
+      `DELETE FROM notifications
+       WHERE shop_id = $1 AND channel IN ('in_app', 'desktop') ${filterSql}`,
+      [shopId],
+    );
+    return { ok: true, deletedCount: res.rowCount ?? 0 };
+  }
 }
