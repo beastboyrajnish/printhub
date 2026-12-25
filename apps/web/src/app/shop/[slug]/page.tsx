@@ -31,6 +31,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { optimizeImageFileForUpload } from '@/lib/canvasImage';
 import { BrandLogo } from '@/components/BrandLogo';
 import { PdfPreviewCanvas } from '@/components/PdfPreviewCanvas';
 import { ImageCropEditor } from '@/components/ImageCropEditor';
@@ -123,7 +124,8 @@ export default function ShopQrPage({
   const isCardTemplate = isDualSideCard || isSingleSideCard;
 
   // Shared print preferences
-  const [copies, setCopies] = useState(1);
+  const [copiesInput, setCopiesInput] = useState('1');
+  const copies = Math.max(1, Math.min(500, parseInt(copiesInput, 10) || 1));
   const [paperSize, setPaperSize] = useState<PaperSize>('A4');
   const [colorMode, setColorMode] = useState<ColorMode>('bw');
   const [duplex, setDuplex] = useState<DuplexMode>('single');
@@ -175,13 +177,36 @@ export default function ShopQrPage({
 
   async function handleNormalFileChange(file: File | null) {
     setSubmitError(null);
-    setDocFile(file);
     setRotations({});
     setPageOrder([]);
     setSelectedPages('all');
     setImgCrop({ x: 0, y: 0, width: 1, height: 1 });
-    if (!file) return;
+    if (!file) {
+      setDocFile(null);
+      return;
+    }
 
+    if (file.size > 25 * 1024 * 1024) {
+      setSubmitError('File exceeds 25 MB upload limit.');
+      setDocFile(null);
+      return;
+    }
+
+    if (file.type !== 'application/pdf') {
+      // Images are always 1 page; optimize large camera photos locally instead of double-uploading to /inspect
+      setInspecting(true);
+      try {
+        const optimized = await optimizeImageFileForUpload(file, 2000, 0.84);
+        setDocFile(optimized);
+        setDocPageCount(1);
+        setPageOrder([1]);
+      } finally {
+        setInspecting(false);
+      }
+      return;
+    }
+
+    setDocFile(file);
     setInspecting(true);
     try {
       const fd = new FormData();
@@ -739,9 +764,16 @@ export default function ShopQrPage({
                       type="file"
                       accept="image/jpeg,image/png"
                       capture="environment"
-                      onChange={(e) => {
-                        setAadhaarFront(e.target.files?.[0] || null);
+                      onChange={async (e) => {
+                        const rawFile = e.target.files?.[0] || null;
                         setAadhaarFrontCrop({ x: 0, y: 0, width: 1, height: 1 });
+                        if (!rawFile) {
+                          setAadhaarFront(null);
+                          return;
+                        }
+                        setAadhaarFront(
+                          await optimizeImageFileForUpload(rawFile, 1500, 0.85),
+                        );
                       }}
                       className="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
                     />
@@ -829,9 +861,16 @@ export default function ShopQrPage({
                       type="file"
                       accept="image/jpeg,image/png"
                       capture="environment"
-                      onChange={(e) => {
-                        setAadhaarBack(e.target.files?.[0] || null);
+                      onChange={async (e) => {
+                        const rawFile = e.target.files?.[0] || null;
                         setAadhaarBackCrop({ x: 0, y: 0, width: 1, height: 1 });
+                        if (!rawFile) {
+                          setAadhaarBack(null);
+                          return;
+                        }
+                        setAadhaarBack(
+                          await optimizeImageFileForUpload(rawFile, 1500, 0.85),
+                        );
                       }}
                       className="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
                     />
@@ -979,16 +1018,37 @@ export default function ShopQrPage({
                   <label className="block text-xs font-semibold text-slate-700">
                     Copies
                   </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={500}
-                    value={copies}
-                    onChange={(e) =>
-                      setCopies(Math.max(1, Number(e.target.value) || 1))
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+                  <div className="mt-1 flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
+                    <button
+                      type="button"
+                      aria-label="Decrease copies"
+                      onClick={() => setCopiesInput(String(Math.max(1, copies - 1)))}
+                      className="px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      aria-label="Copies"
+                      value={copiesInput}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^0-9]/g, '');
+                        setCopiesInput(digits.slice(0, 3));
+                      }}
+                      onBlur={() => setCopiesInput(String(copies))}
+                      className="w-full min-w-[2.5rem] border-x border-slate-200 py-2 text-center text-sm font-semibold focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Increase copies"
+                      onClick={() => setCopiesInput(String(Math.min(500, copies + 1)))}
+                      className="px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
 
                 <div>

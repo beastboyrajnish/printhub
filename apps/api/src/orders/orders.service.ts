@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import {
   calculateOrderPricing,
   ColorMode,
@@ -276,190 +277,211 @@ export class OrdersService {
       Date.now() + this.env.abandonedOrderRetentionHours * 3600_000,
     );
 
-    const created = await this.db.withTransaction(async (client) => {
-      const guestRes = await client.query<{ id: string }>(
-        `INSERT INTO customers_or_guest_sessions (
-          shop_id, session_token_hash, display_name, user_agent, expires_at
-        ) VALUES ($1, $2, $3, $4, NOW() + INTERVAL '7 days')
-        RETURNING id`,
-        [
-          shop.id,
-          sessionTokenHash,
-          payload.customerLabel?.trim() || 'Walk-in Customer',
-          (userAgent || '').slice(0, 240),
-        ],
-      );
-      const guestSessionId = guestRes.rows[0].id;
+    const orderId = crypto.randomUUID();
+    const uploadedKeys: string[] = [];
 
-      const orderRes = await client.query<{ id: string }>(
-        `INSERT INTO orders (
-          order_code, shop_id, guest_session_id, tracking_token_hash, customer_label,
-          status, acceptance_mode, customer_note, total_amount, platform_fee,
-          price_breakdown, payment_method, payment_status, accepted_at, expires_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0.00, $10::jsonb, $11, 'unpaid', $12, NOW() + INTERVAL '48 hours')
-        RETURNING id`,
-        [
-          orderCode,
-          shop.id,
-          guestSessionId,
-          trackingTokenHash,
-          payload.customerLabel?.trim() || 'Walk-in Customer',
-          initialStatus,
-          isAutoEligible ? 'auto' : 'manual',
-          payload.customerNote?.trim() || null,
-          priceSummary.totalAmount,
-          JSON.stringify(priceSummary),
-          payload.paymentMethod,
-          isAutoEligible ? new Date().toISOString() : null,
-        ],
-      );
-      const orderId = orderRes.rows[0].id;
+    // Encrypt and upload all order objects in parallel outside the DB transaction to slash submit latency
+    const printReadyKey = `orders/${shop.id}/${orderId}/print-ready.pdf.enc`;
+    const tsBase = Date.now();
+    const [encryptedReady, encryptedSources] = await Promise.all([
+      this.storage.putEncryptedObject(printReadyKey, printReadyPdf).then((res) => {
+        uploadedKeys.push(res.storageKey);
+        return res;
+      }),
+      Promise.all(
+        storedSourceFiles.map((sf, idx) => {
+          const srcKey = `orders/${shop.id}/${orderId}/${sf.role}-${tsBase}-${idx}.enc`;
+          return this.storage.putEncryptedObject(srcKey, sf.buffer).then((enc) => {
+            uploadedKeys.push(enc.storageKey);
+            return { sf, enc };
+          });
+        }),
+      ),
+    ]);
 
-      const itemRes = await client.query<{ id: string }>(
-        `INSERT INTO order_items (
-          order_id, template_type, display_name, page_count, effective_pages, item_price
-        ) VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id`,
-        [
-          orderId,
-          templateType,
-          displayName,
-          sourcePageCount,
-          effectivePages,
-          priceSummary.totalAmount,
-        ],
-      );
-      const orderItemId = itemRes.rows[0].id;
+    let created: { orderId: string };
+    try {
+      created = await this.db.withTransaction(async (client) => {
+        const guestRes = await client.query<{ id: string }>(
+          `INSERT INTO customers_or_guest_sessions (
+            shop_id, session_token_hash, display_name, user_agent, expires_at
+          ) VALUES ($1, $2, $3, $4, NOW() + INTERVAL '7 days')
+          RETURNING id`,
+          [
+            shop.id,
+            sessionTokenHash,
+            payload.customerLabel?.trim() || 'Walk-in Customer',
+            (userAgent || '').slice(0, 240),
+          ],
+        );
+        const guestSessionId = guestRes.rows[0].id;
 
-      await client.query(
-        `INSERT INTO print_settings (
-          order_item_id, copies, paper_size, color_mode, duplex, selected_pages,
-          rotations, crop_data, page_order, aadhaar_layout, aadhaar_masked
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10::jsonb, $11)`,
-        [
-          orderItemId,
-          copies,
-          paperSize,
-          colorMode,
-          duplex,
-          payload.selectedPages || 'all',
-          JSON.stringify(payload.rotations || {}),
-          JSON.stringify(payload.cropData || {}),
-          payload.pageOrder && payload.pageOrder.length > 0
-            ? payload.pageOrder
-            : null,
-          JSON.stringify(payload.aadhaarOptions || {}),
-          Boolean(payload.aadhaarOptions?.aadhaarMasked),
-        ],
-      );
+        await client.query(
+          `INSERT INTO orders (
+            id, order_code, shop_id, guest_session_id, tracking_token_hash, customer_label,
+            status, acceptance_mode, customer_note, total_amount, platform_fee,
+            price_breakdown, payment_method, payment_status, accepted_at, expires_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0.00, $11::jsonb, $12, 'unpaid', $13, NOW() + INTERVAL '48 hours')`,
+          [
+            orderId,
+            orderCode,
+            shop.id,
+            guestSessionId,
+            trackingTokenHash,
+            payload.customerLabel?.trim() || 'Walk-in Customer',
+            initialStatus,
+            isAutoEligible ? 'auto' : 'manual',
+            payload.customerNote?.trim() || null,
+            priceSummary.totalAmount,
+            JSON.stringify(priceSummary),
+            payload.paymentMethod,
+            isAutoEligible ? new Date().toISOString() : null,
+          ],
+        );
 
-      // Encrypt & store print-ready PDF
-      const printReadyKey = `orders/${shop.id}/${orderId}/print-ready.pdf.enc`;
-      const encryptedReady = await this.storage.putEncryptedObject(
-        printReadyKey,
-        printReadyPdf,
-      );
-      await client.query(
-        `INSERT INTO order_files (
-          order_item_id, shop_id, file_role, storage_key, original_filename,
-          mime_type, byte_size, sha256_hash, iv_hex, auth_tag_hex,
-          is_sensitive_aadhaar, scan_status, delete_after
-        ) VALUES ($1, $2, 'print_ready_pdf', $3, $4, 'application/pdf', $5, $6, $7, $8, $9, 'clean', $10)`,
-        [
-          orderItemId,
-          shop.id,
-          encryptedReady.storageKey,
-          `${orderCode}.pdf`,
-          encryptedReady.byteSize,
-          encryptedReady.sha256,
-          encryptedReady.ivHex,
-          encryptedReady.authTagHex,
-          templateType === 'aadhaar',
-          deleteAfter.toISOString(),
-        ],
-      );
+        const itemRes = await client.query<{ id: string }>(
+          `INSERT INTO order_items (
+            order_id, template_type, display_name, page_count, effective_pages, item_price
+          ) VALUES ($1, $2, $3, $4, $5, $6)
+          RETURNING id`,
+          [
+            orderId,
+            templateType,
+            displayName,
+            sourcePageCount,
+            effectivePages,
+            priceSummary.totalAmount,
+          ],
+        );
+        const orderItemId = itemRes.rows[0].id;
 
-      // Encrypt & store source uploads (never store raw Aadhaar text)
-      for (const sf of storedSourceFiles) {
-        const srcKey = `orders/${shop.id}/${orderId}/${sf.role}-${Date.now()}.enc`;
-        const enc = await this.storage.putEncryptedObject(srcKey, sf.buffer);
+        await client.query(
+          `INSERT INTO print_settings (
+            order_item_id, copies, paper_size, color_mode, duplex, selected_pages,
+            rotations, crop_data, page_order, aadhaar_layout, aadhaar_masked
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10::jsonb, $11)`,
+          [
+            orderItemId,
+            copies,
+            paperSize,
+            colorMode,
+            duplex,
+            payload.selectedPages || 'all',
+            JSON.stringify(payload.rotations || {}),
+            JSON.stringify(payload.cropData || {}),
+            payload.pageOrder && payload.pageOrder.length > 0
+              ? payload.pageOrder
+              : null,
+            JSON.stringify(payload.aadhaarOptions || {}),
+            Boolean(payload.aadhaarOptions?.aadhaarMasked),
+          ],
+        );
+
         await client.query(
           `INSERT INTO order_files (
             order_item_id, shop_id, file_role, storage_key, original_filename,
             mime_type, byte_size, sha256_hash, iv_hex, auth_tag_hex,
             is_sensitive_aadhaar, scan_status, delete_after
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'clean', $12)`,
+          ) VALUES ($1, $2, 'print_ready_pdf', $3, $4, 'application/pdf', $5, $6, $7, $8, $9, 'clean', $10)`,
           [
             orderItemId,
             shop.id,
-            sf.role,
-            enc.storageKey,
-            sf.isSensitiveAadhaar ? `${sf.role}.bin` : sf.originalName.slice(0, 200),
-            sf.mimeType,
-            enc.byteSize,
-            enc.sha256,
-            enc.ivHex,
-            enc.authTagHex,
-            sf.isSensitiveAadhaar,
+            encryptedReady.storageKey,
+            `${orderCode}.pdf`,
+            encryptedReady.byteSize,
+            encryptedReady.sha256,
+            encryptedReady.ivHex,
+            encryptedReady.authTagHex,
+            templateType === 'aadhaar',
             deleteAfter.toISOString(),
           ],
         );
-      }
 
-      await client.query(
-        `INSERT INTO payments (
-          order_id, shop_id, amount, payment_method, cash_rule, verification_status, provider_name
-        ) VALUES ($1, $2, $3, $4, $5, 'unpaid', $6)`,
-        [
-          orderId,
-          shop.id,
-          priceSummary.totalAmount,
-          payload.paymentMethod,
-          payload.paymentMethod === 'cash' ? shop.cash_policy : null,
-          payload.paymentMethod === 'upi' ? 'static_upi_qr' : 'shop_cash',
-        ],
+        for (const { sf, enc } of encryptedSources) {
+          await client.query(
+            `INSERT INTO order_files (
+              order_item_id, shop_id, file_role, storage_key, original_filename,
+              mime_type, byte_size, sha256_hash, iv_hex, auth_tag_hex,
+              is_sensitive_aadhaar, scan_status, delete_after
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'clean', $12)`,
+            [
+              orderItemId,
+              shop.id,
+              sf.role,
+              enc.storageKey,
+              sf.isSensitiveAadhaar ? `${sf.role}.bin` : sf.originalName.slice(0, 200),
+              sf.mimeType,
+              enc.byteSize,
+              enc.sha256,
+              enc.ivHex,
+              enc.authTagHex,
+              sf.isSensitiveAadhaar,
+              deleteAfter.toISOString(),
+            ],
+          );
+        }
+
+        await client.query(
+          `INSERT INTO payments (
+            order_id, shop_id, amount, payment_method, cash_rule, verification_status, provider_name
+          ) VALUES ($1, $2, $3, $4, $5, 'unpaid', $6)`,
+          [
+            orderId,
+            shop.id,
+            priceSummary.totalAmount,
+            payload.paymentMethod,
+            payload.paymentMethod === 'cash' ? shop.cash_policy : null,
+            payload.paymentMethod === 'upi' ? 'static_upi_qr' : 'shop_cash',
+          ],
+        );
+
+        return { orderId };
+      });
+    } catch (err) {
+      await Promise.all(
+        uploadedKeys.map((k) => this.storage.deleteObject(k).catch(() => undefined)),
       );
-
-      return { orderId };
-    });
+      throw err;
+    }
 
     if (isAutoEligible) {
       await this.printers.enqueueForOrder(created.orderId, shop.id);
     }
 
-    await this.notifications.notifyShop({
-      shopId: shop.id,
-      orderId: created.orderId,
-      severity: 'info',
-      title: `New Print Order — ${orderCode}`,
-      body: `${displayName} • ${copies}x ${paperSize} ${colorMode.toUpperCase()} • ₹${priceSummary.totalAmount.toFixed(2)} (${payload.paymentMethod.toUpperCase()})`,
-      event: 'order.created',
-      payload: {
+    await Promise.all([
+      this.notifications.notifyShop({
+        shopId: shop.id,
         orderId: created.orderId,
-        orderCode,
-        documentType: templateType,
-        preferences: `${copies} copies • ${paperSize} • ${colorMode.toUpperCase()} • ${duplex}`,
-        totalPrice: priceSummary.totalAmount,
-        paymentMethod: payload.paymentMethod,
-        paymentStatus: 'unpaid',
-        status: isAutoEligible ? 'queued' : initialStatus,
-      },
-    });
-
-    await this.audit.log({
-      actorType: 'customer_guest',
-      shopId: shop.id,
-      action: 'order.created',
-      resourceType: 'order',
-      resourceId: created.orderId,
-      ipAddress,
-      metadata: {
-        templateType,
-        paymentMethod: payload.paymentMethod,
-        totalAmount: priceSummary.totalAmount,
-        isSensitiveAadhaar: templateType === 'aadhaar',
-      },
-    });
+        severity: 'info',
+        title: `New Print Order — ${orderCode}`,
+        body: `${displayName} • ${copies}x ${paperSize} ${colorMode.toUpperCase()} • ₹${priceSummary.totalAmount.toFixed(2)} (${payload.paymentMethod.toUpperCase()})`,
+        event: 'order.created',
+        payload: {
+          orderId: created.orderId,
+          orderCode,
+          documentType: templateType,
+          preferences: `${copies} copies • ${paperSize} • ${colorMode.toUpperCase()} • ${duplex}`,
+          totalPrice: priceSummary.totalAmount,
+          paymentMethod: payload.paymentMethod,
+          paymentStatus: 'unpaid',
+          status: isAutoEligible ? 'queued' : initialStatus,
+        },
+      }),
+      this.audit.log({
+        actorType: 'customer_guest',
+        shopId: shop.id,
+        action: 'order.created',
+        resourceType: 'order',
+        resourceId: created.orderId,
+        ipAddress,
+        metadata: {
+          templateType,
+          paymentMethod: payload.paymentMethod,
+          totalAmount: priceSummary.totalAmount,
+          isSensitiveAadhaar: templateType === 'aadhaar',
+        },
+      }),
+    ]);
 
     return {
       orderId: created.orderId,
