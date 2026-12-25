@@ -3,7 +3,13 @@
 import React, { useState } from 'react';
 import { ShopPricingConfig } from '@printhub/shared';
 import { apiFetch } from '@/lib/api';
-import { GatewayStatus, openRazorpayCheckoutModal } from '@/lib/razorpay';
+import {
+  GatewayEnvironment,
+  GatewayProvider,
+  GatewayStatus,
+  openCashfreeCheckoutModal,
+  openRazorpayCheckoutModal,
+} from '@/lib/razorpay';
 import { StatusBadge } from '@/components/StatusBadge';
 
 export function PricingSettingsPanel({
@@ -249,14 +255,19 @@ export function UpiAndProfilePanel({
   });
   const [msg, setMsg] = useState<string | null>(null);
   const [gwConfig, setGwConfig] = useState<{
+    provider: GatewayProvider;
+    environment: GatewayEnvironment;
     isEnabled: boolean;
     simulatorEnabled: boolean;
     keyId: string;
     keySecret: string;
     hasKeySecret: boolean;
+    effectiveProvider?: GatewayProvider;
     effectiveMode?: string;
     effectiveSource?: string;
   }>({
+    provider: 'cashfree',
+    environment: 'sandbox',
     isEnabled: true,
     simulatorEnabled: false,
     keyId: '',
@@ -270,19 +281,24 @@ export function UpiAndProfilePanel({
   React.useEffect(() => {
     if (mode !== 'upi') return;
     apiFetch<{
+      provider?: GatewayProvider;
+      environment?: GatewayEnvironment;
       isEnabled: boolean;
       simulatorEnabled: boolean;
       keyId: string | null;
       hasKeySecret: boolean;
-      effectiveStatus?: { mode: string; source: string };
+      effectiveStatus?: { provider: GatewayProvider; mode: string; source: string };
     }>('/shops/me/payment-gateway', { token })
       .then((res) => {
         setGwConfig({
+          provider: res.provider || res.effectiveStatus?.provider || 'cashfree',
+          environment: res.environment || 'sandbox',
           isEnabled: res.isEnabled,
           simulatorEnabled: res.simulatorEnabled,
           keyId: res.keyId || '',
           keySecret: '',
           hasKeySecret: res.hasKeySecret,
+          effectiveProvider: res.effectiveStatus?.provider,
           effectiveMode: res.effectiveStatus?.mode,
           effectiveSource: res.effectiveStatus?.source,
         });
@@ -297,15 +313,19 @@ export function UpiAndProfilePanel({
     setGwErr(null);
     try {
       const saved = await apiFetch<{
+        provider?: GatewayProvider;
+        environment?: GatewayEnvironment;
         isEnabled: boolean;
         simulatorEnabled: boolean;
         keyId: string | null;
         hasKeySecret: boolean;
-        effectiveStatus?: { mode: string; source: string };
+        effectiveStatus?: { provider: GatewayProvider; mode: string; source: string };
       }>('/shops/me/payment-gateway', {
         method: 'PUT',
         token,
         body: JSON.stringify({
+          provider: gwConfig.provider,
+          environment: gwConfig.environment,
           isEnabled: gwConfig.isEnabled,
           simulatorEnabled: gwConfig.simulatorEnabled,
           keyId: gwConfig.keyId,
@@ -313,15 +333,20 @@ export function UpiAndProfilePanel({
         }),
       });
       setGwConfig({
+        provider: saved.provider || gwConfig.provider,
+        environment: saved.environment || gwConfig.environment,
         isEnabled: saved.isEnabled,
         simulatorEnabled: saved.simulatorEnabled,
         keyId: saved.keyId || '',
         keySecret: '',
         hasKeySecret: saved.hasKeySecret,
+        effectiveProvider: saved.effectiveStatus?.provider,
         effectiveMode: saved.effectiveStatus?.mode,
         effectiveSource: saved.effectiveStatus?.source,
       });
-      setGwMsg('Shop Razorpay gateway settings saved.');
+      setGwMsg(
+        `Shop ${saved.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} gateway settings saved.`,
+      );
       onSaved();
     } catch (err) {
       setGwErr(err instanceof Error ? err.message : 'Failed to save gateway settings.');
@@ -341,6 +366,8 @@ export function UpiAndProfilePanel({
           method: 'POST',
           token,
           body: JSON.stringify({
+            provider: gwConfig.provider,
+            environment: gwConfig.environment,
             keyId: gwConfig.keyId || undefined,
             keySecret: gwConfig.keySecret || undefined,
           }),
@@ -355,32 +382,37 @@ export function UpiAndProfilePanel({
   }
 
   async function clearShopGatewayKeys() {
-    if (!confirm('Clear your custom Razorpay keys and use platform defaults?')) return;
+    if (!confirm('Clear your custom payment gateway keys and use platform defaults?')) return;
     setGwBusy(true);
     setGwMsg(null);
     setGwErr(null);
     try {
       const saved = await apiFetch<{
+        provider?: GatewayProvider;
+        environment?: GatewayEnvironment;
         isEnabled: boolean;
         simulatorEnabled: boolean;
         keyId: string | null;
         hasKeySecret: boolean;
-        effectiveStatus?: { mode: string; source: string };
+        effectiveStatus?: { provider: GatewayProvider; mode: string; source: string };
       }>('/shops/me/payment-gateway', {
         method: 'PUT',
         token,
         body: JSON.stringify({ clearKeys: true }),
       });
       setGwConfig({
+        provider: saved.provider || 'cashfree',
+        environment: saved.environment || 'sandbox',
         isEnabled: saved.isEnabled,
         simulatorEnabled: saved.simulatorEnabled,
         keyId: '',
         keySecret: '',
         hasKeySecret: false,
+        effectiveProvider: saved.effectiveStatus?.provider,
         effectiveMode: saved.effectiveStatus?.mode,
         effectiveSource: saved.effectiveStatus?.source,
       });
-      setGwMsg('Cleared custom shop Razorpay keys.');
+      setGwMsg('Cleared custom shop gateway keys.');
       onSaved();
     } catch (err) {
       setGwErr(err instanceof Error ? err.message : 'Failed to clear keys.');
@@ -495,7 +527,7 @@ export function UpiAndProfilePanel({
           </div>
         </div>
 
-        {/* Shopkeeper Razorpay Automatic Gateway Config */}
+        {/* Shopkeeper Automatic Gateway Config (Cashfree or Razorpay) */}
         <form
           onSubmit={saveGateway}
           className="space-y-4 border-t border-slate-200 pt-5"
@@ -503,15 +535,56 @@ export function UpiAndProfilePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Automatic Online Payment Gateway (Razorpay)
+                Automatic Online Payment Gateway (Cashfree / Razorpay)
               </h3>
               <p className="text-xs text-slate-600">
-                Add your own Razorpay keys so customer UPI/Card payments settle straight into your account, or leave keys blank to use the platform default.
+                Add your own Cashfree or Razorpay credentials so customer UPI/Card payments settle straight into your account, or leave keys blank to use the platform default.
               </p>
             </div>
             <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-700">
-              {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
+              {gwConfig.effectiveProvider || gwConfig.provider} • {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
             </span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Payment Gateway Provider
+              </label>
+              <select
+                value={gwConfig.provider}
+                onChange={(e) =>
+                  setGwConfig((g) => ({
+                    ...g,
+                    provider: e.target.value as GatewayProvider,
+                  }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+              >
+                <option value="cashfree">Cashfree Payments (Recommended)</option>
+                <option value="razorpay">Razorpay</option>
+              </select>
+            </div>
+            {gwConfig.provider === 'cashfree' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Cashfree Environment
+                </label>
+                <select
+                  value={gwConfig.environment}
+                  onChange={(e) =>
+                    setGwConfig((g) => ({
+                      ...g,
+                      environment: e.target.value as GatewayEnvironment,
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="sandbox">Sandbox (Test Keys)</option>
+                  <option value="production">Production (Live Keys)</option>
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-800">
@@ -524,7 +597,7 @@ export function UpiAndProfilePanel({
                 }
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
               />
-              Accept Online Razorpay Payments on Customer QR Page
+              Accept Online Gateway Payments on Customer QR Page
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -538,14 +611,16 @@ export function UpiAndProfilePanel({
                 }
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
               />
-              Enable Test Simulator (if no Razorpay keys saved)
+              Enable Test Simulator (if no keys saved)
             </label>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Shop Razorpay Key ID (Optional)
+                {gwConfig.provider === 'cashfree'
+                  ? 'Shop Cashfree App ID (Optional)'
+                  : 'Shop Razorpay Key ID (Optional)'}
               </label>
               <input
                 type="text"
@@ -553,13 +628,19 @@ export function UpiAndProfilePanel({
                 onChange={(e) =>
                   setGwConfig((g) => ({ ...g, keyId: e.target.value }))
                 }
-                placeholder="rzp_test_... or rzp_live_..."
+                placeholder={
+                  gwConfig.provider === 'cashfree'
+                    ? 'Enter Cashfree App ID (x-client-id)'
+                    : 'rzp_test_... or rzp_live_...'
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Shop Razorpay Key Secret{' '}
+                {gwConfig.provider === 'cashfree'
+                  ? 'Shop Cashfree Secret Key'
+                  : 'Shop Razorpay Key Secret'}{' '}
                 {gwConfig.hasKeySecret && (
                   <span className="text-emerald-700">(Saved &amp; Encrypted)</span>
                 )}
@@ -573,7 +654,9 @@ export function UpiAndProfilePanel({
                 placeholder={
                   gwConfig.hasKeySecret
                     ? 'Leave blank to keep existing secret'
-                    : 'Enter Razorpay Key Secret'
+                    : gwConfig.provider === 'cashfree'
+                      ? 'Enter Cashfree Secret Key (x-client-secret)'
+                      : 'Enter Razorpay Key Secret'
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
@@ -597,7 +680,7 @@ export function UpiAndProfilePanel({
               disabled={gwBusy}
               className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {gwBusy ? 'Saving...' : 'Save Razorpay Settings'}
+              {gwBusy ? 'Saving...' : 'Save Gateway Settings'}
             </button>
             <button
               type="button"
@@ -779,6 +862,7 @@ export function SubscriptionPanel({
   const [payMsg, setPayMsg] = useState<string | null>(null);
   const [payErr, setPayErr] = useState<string | null>(null);
   const [simOrderId, setSimOrderId] = useState<string | null>(null);
+  const [simProvider, setSimProvider] = useState<GatewayProvider>('razorpay');
 
   React.useEffect(() => {
     apiFetch<{ payments: unknown[]; planDetails: unknown; gatewayStatus?: GatewayStatus }>('/subscriptions/me', {
@@ -793,8 +877,11 @@ export function SubscriptionPanel({
     setPayErr(null);
     setPayMsg(null);
     try {
-      const rzOrder = await apiFetch<{
+      const gwOrder = await apiFetch<{
+        provider: GatewayProvider;
+        environment?: GatewayEnvironment;
         gatewayOrderId: string;
+        paymentSessionId?: string;
         amountPaise: number;
         amountInr: number;
         keyId: string | null;
@@ -802,33 +889,56 @@ export function SubscriptionPanel({
         shopName: string;
         contactEmail: string | null;
         contactPhone: string | null;
-      }>('/subscriptions/me/razorpay/order', {
+      }>('/subscriptions/me/gateway/order', {
         method: 'POST',
         token,
       });
 
-      if (rzOrder.isSimulated) {
-        setSimOrderId(rzOrder.gatewayOrderId);
+      if (gwOrder.isSimulated) {
+        setSimProvider(gwOrder.provider || 'razorpay');
+        setSimOrderId(gwOrder.gatewayOrderId);
         setBusy(false);
         return;
       }
 
-      if (!rzOrder.keyId) {
-        throw new Error('Razorpay keys are not configured on the server.');
+      if (gwOrder.provider === 'cashfree') {
+        if (!gwOrder.paymentSessionId) {
+          throw new Error('Cashfree payment session missing on server.');
+        }
+        await openCashfreeCheckoutModal({
+          environment: gwOrder.environment || 'sandbox',
+          paymentSessionId: gwOrder.paymentSessionId,
+          onComplete: async () => {
+            await apiFetch('/subscriptions/me/gateway/verify', {
+              method: 'POST',
+              token,
+              body: JSON.stringify({
+                gatewayOrderId: gwOrder.gatewayOrderId,
+              }),
+            });
+            setPayMsg('Subscription renewed for 30 days via Cashfree!');
+            onReload();
+          },
+        });
+        return;
+      }
+
+      if (!gwOrder.keyId) {
+        throw new Error('Gateway keys are not configured on the server.');
       }
 
       await openRazorpayCheckoutModal({
-        keyId: rzOrder.keyId,
-        amountPaise: rzOrder.amountPaise,
-        gatewayOrderId: rzOrder.gatewayOrderId,
+        keyId: gwOrder.keyId,
+        amountPaise: gwOrder.amountPaise,
+        gatewayOrderId: gwOrder.gatewayOrderId,
         name: 'Print Hub Subscription',
-        description: `${rzOrder.shopName} — Monthly Plan (30 Days)`,
+        description: `${gwOrder.shopName} — Monthly Plan (30 Days)`,
         prefill: {
-          email: rzOrder.contactEmail || undefined,
-          contact: rzOrder.contactPhone || undefined,
+          email: gwOrder.contactEmail || undefined,
+          contact: gwOrder.contactPhone || undefined,
         },
         onSuccess: async (resp) => {
-          await apiFetch('/subscriptions/me/razorpay/verify', {
+          await apiFetch('/subscriptions/me/gateway/verify', {
             method: 'POST',
             token,
             body: JSON.stringify({
@@ -843,7 +953,7 @@ export function SubscriptionPanel({
         onDismiss: () => setBusy(false),
       });
     } catch (err) {
-      setPayErr(err instanceof Error ? err.message : 'Unable to start Razorpay payment.');
+      setPayErr(err instanceof Error ? err.message : 'Unable to start online payment.');
     } finally {
       setBusy(false);
     }
@@ -854,13 +964,15 @@ export function SubscriptionPanel({
     setBusy(true);
     setPayErr(null);
     try {
-      await apiFetch('/subscriptions/me/razorpay/simulate', {
+      await apiFetch('/subscriptions/me/gateway/simulate', {
         method: 'POST',
         token,
         body: JSON.stringify({ gatewayOrderId: simOrderId }),
       });
       setSimOrderId(null);
-      setPayMsg('Subscription activated for 30 days (Razorpay Test Simulator).');
+      setPayMsg(
+        `Subscription activated for 30 days (${simProvider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Test Simulator).`,
+      );
       onReload();
     } catch (err) {
       setPayErr(err instanceof Error ? err.message : 'Simulation failed.');
@@ -932,7 +1044,11 @@ export function SubscriptionPanel({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
             <div>
               <p className="text-xs font-bold text-slate-900">
-                Automatic Online Payment (Razorpay — UPI / Card / Netbanking)
+                Automatic Online Payment (
+                {details?.gatewayStatus?.provider === 'cashfree'
+                  ? 'Cashfree'
+                  : 'Razorpay'}{' '}
+                — UPI / Card / Netbanking)
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600">
                 Gateway Mode:{' '}
@@ -940,7 +1056,7 @@ export function SubscriptionPanel({
                   {details?.gatewayStatus?.mode || 'checking'}
                 </strong>
                 {!details?.gatewayStatus?.available &&
-                  ' — Add RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in server environment.'}
+                  ' — Ask Platform Admin to configure Cashfree / Razorpay keys or enable Test Simulator.'}
               </p>
             </div>
             <button
@@ -949,17 +1065,19 @@ export function SubscriptionPanel({
               onClick={handleGatewayRenew}
               className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {busy ? 'Opening Checkout...' : 'Pay ₹199 Now via Razorpay'}
+              {busy
+                ? 'Opening Checkout...'
+                : `Pay ₹199 Now via ${details?.gatewayStatus?.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'}`}
             </button>
           </div>
 
           {simOrderId && (
             <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
               <p className="font-bold">
-                Razorpay Test Simulator (Order: {simOrderId})
+                {simProvider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Test Simulator (Order: {simOrderId})
               </p>
               <p>
-                Server is running without live Razorpay keys; confirm below to verify HMAC signature and activate 30 days.
+                Gateway keys are not set; confirm below to verify HMAC signature and activate 30 days.
               </p>
               <div className="flex gap-2">
                 <button

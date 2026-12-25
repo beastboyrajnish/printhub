@@ -39,7 +39,7 @@ export interface CreateOrderPayload {
   cropData?: CropRectNormalized;
   pageOrder?: number[];
   aadhaarOptions?: AadhaarLayoutOptions;
-  paymentMethod: 'upi' | 'cash' | 'razorpay';
+  paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree';
 }
 
 @Injectable()
@@ -97,11 +97,16 @@ export class OrdersService {
       );
     }
 
-    if (!['upi', 'cash', 'razorpay'].includes(payload.paymentMethod)) {
-      throw new BadRequestException('Payment method must be UPI, Cash, or Razorpay.');
+    const isOnlineGateway = (method: string) =>
+      method === 'razorpay' || method === 'cashfree';
+
+    if (!['upi', 'cash', 'razorpay', 'cashfree'].includes(payload.paymentMethod)) {
+      throw new BadRequestException(
+        'Payment method must be UPI, Cash, Cashfree, or Razorpay.',
+      );
     }
     if (
-      payload.paymentMethod === 'razorpay' &&
+      isOnlineGateway(payload.paymentMethod) &&
       !(await this.gateway.getStatus(shop.id)).available
     ) {
       throw new BadRequestException(
@@ -279,16 +284,15 @@ export class OrdersService {
     const sessionTokenHash = this.crypto.hashToken(rawSessionToken);
     const orderCode = this.crypto.generateOrderCode();
 
-    // Never auto-accept or enqueue an unpaid Razorpay checkout order before payment verification
+    // Never auto-accept or enqueue an unpaid online gateway order before payment verification
     const isAutoEligible =
-      shop.acceptance_mode === 'auto' && payload.paymentMethod !== 'razorpay';
+      shop.acceptance_mode === 'auto' && !isOnlineGateway(payload.paymentMethod);
 
-    const initialStatus =
-      payload.paymentMethod === 'razorpay'
-        ? 'payment_pending'
-        : isAutoEligible
-          ? 'accepted'
-          : 'pending';
+    const initialStatus = isOnlineGateway(payload.paymentMethod)
+      ? 'payment_pending'
+      : isAutoEligible
+        ? 'accepted'
+        : 'pending';
 
     const deleteAfter = new Date(
       Date.now() + this.env.abandonedOrderRetentionHours * 3600_000,
@@ -448,11 +452,13 @@ export class OrdersService {
             priceSummary.totalAmount,
             payload.paymentMethod,
             payload.paymentMethod === 'cash' ? shop.cash_policy : null,
-            payload.paymentMethod === 'razorpay'
-              ? 'razorpay'
-              : payload.paymentMethod === 'upi'
-                ? 'static_upi_qr'
-                : 'shop_cash',
+            payload.paymentMethod === 'cashfree'
+              ? 'cashfree'
+              : payload.paymentMethod === 'razorpay'
+                ? 'razorpay'
+                : payload.paymentMethod === 'upi'
+                  ? 'static_upi_qr'
+                  : 'shop_cash',
           ],
         );
 
@@ -470,7 +476,7 @@ export class OrdersService {
     }
 
     await Promise.all([
-      payload.paymentMethod === 'razorpay'
+      isOnlineGateway(payload.paymentMethod)
         ? Promise.resolve()
         : this.notifications.notifyShop({
             shopId: shop.id,
@@ -833,9 +839,12 @@ export class OrdersService {
     if (['rejected', 'cancelled', 'collected', 'expired'].includes(order.status)) {
       throw new BadRequestException(`Cannot accept order in status "${order.status}".`);
     }
-    if (order.payment_method === 'razorpay' && order.payment_status !== 'verified') {
+    if (
+      ['razorpay', 'cashfree'].includes(order.payment_method) &&
+      order.payment_status !== 'verified'
+    ) {
       throw new BadRequestException(
-        'Cannot accept or print an online Razorpay order before payment is verified.',
+        'Cannot accept or print an online gateway order before payment is verified.',
       );
     }
 
@@ -897,7 +906,8 @@ export class OrdersService {
     const order = res.rows[0];
 
     const autoGatewayRefund =
-      order.payment_method === 'razorpay' && order.payment_status === 'verified';
+      ['razorpay', 'cashfree'].includes(order.payment_method) &&
+      order.payment_status === 'verified';
     const needsManualRefund =
       order.payment_method === 'upi' &&
       ['reported', 'verified'].includes(order.payment_status);
@@ -950,7 +960,7 @@ export class OrdersService {
         refundInstructions = refunded.refundInstructions;
       } catch {
         nextOrderStatus = 'refund_pending';
-        refundInstructions = `Automatic Razorpay refund could not complete immediately; Admin can retry refund in Payment Records.`;
+        refundInstructions = `Automatic gateway refund could not complete immediately; Admin can retry refund in Payment Records.`;
       }
     }
 

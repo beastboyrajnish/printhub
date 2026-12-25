@@ -37,6 +37,10 @@ export interface AppEnvConfig {
   razorpayKeySecret?: string;
   razorpayWebhookSecret?: string;
   razorpaySimulatedCheckout: boolean;
+  cashfreeAppId?: string;
+  cashfreeSecretKey?: string;
+  cashfreeWebhookSecret?: string;
+  cashfreeEnvironment: 'sandbox' | 'production';
 }
 
 export function getEnvConfig(): AppEnvConfig {
@@ -99,5 +103,10 @@ export function getEnvConfig(): AppEnvConfig {
       (process.env.NODE_ENV !== 'production' &&
         process.env.RAZORPAY_SIMULATED_CHECKOUT !== 'false' &&
         (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET)),
+    cashfreeAppId: process.env.CASHFREE_APP_ID?.trim() || undefined,
+    cashfreeSecretKey: process.env.CASHFREE_SECRET_KEY?.trim() || undefined,
+    cashfreeWebhookSecret: process.env.CASHFREE_WEBHOOK_SECRET?.trim() || undefined,
+    cashfreeEnvironment:
+      process.env.CASHFREE_ENV === 'production' ? 'production' : 'sandbox',
   };
 }

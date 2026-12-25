@@ -14,7 +14,12 @@ import {
   CreditCard,
 } from 'lucide-react';
 import { apiFetch, API_URL } from '@/lib/api';
-import { openRazorpayCheckoutModal } from '@/lib/razorpay';
+import {
+  GatewayEnvironment,
+  GatewayProvider,
+  openCashfreeCheckoutModal,
+  openRazorpayCheckoutModal,
+} from '@/lib/razorpay';
 import { BrandLogo } from '@/components/BrandLogo';
 import { StatusBadge } from '@/components/StatusBadge';
 
@@ -27,7 +32,7 @@ interface TrackedOrderResponse {
     rejectionReason: string | null;
     totalAmount: number;
     platformFee: number;
-    paymentMethod: 'upi' | 'cash' | 'razorpay';
+    paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree';
     paymentStatus: string;
     createdAt: string;
   };
@@ -90,40 +95,65 @@ export default function TrackOrderPage({
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [simGatewayOrderId, setSimGatewayOrderId] = useState<string | null>(null);
+  const [simProvider, setSimProvider] = useState<GatewayProvider>('razorpay');
 
-  async function handleStartRazorpayPayment() {
+  async function handleStartGatewayPayment() {
     setPayBusy(true);
     setPayError(null);
     try {
-      const rzOrder = await apiFetch<{
+      const gwOrder = await apiFetch<{
+        provider: GatewayProvider;
+        environment?: GatewayEnvironment;
         gatewayOrderId: string;
+        paymentSessionId?: string;
         amountPaise: number;
         keyId: string | null;
         isSimulated: boolean;
         orderCode: string;
         shopName: string;
-      }>(`/payments/track/${token}/razorpay/order`, {
+      }>(`/payments/track/${token}/gateway/order`, {
         method: 'POST',
       });
 
-      if (rzOrder.isSimulated) {
-        setSimGatewayOrderId(rzOrder.gatewayOrderId);
+      if (gwOrder.isSimulated) {
+        setSimProvider(gwOrder.provider || 'razorpay');
+        setSimGatewayOrderId(gwOrder.gatewayOrderId);
         setPayBusy(false);
         return;
       }
 
-      if (!rzOrder.keyId) {
-        throw new Error('Razorpay key missing on server.');
+      if (gwOrder.provider === 'cashfree') {
+        if (!gwOrder.paymentSessionId) {
+          throw new Error('Cashfree payment session missing on server.');
+        }
+        await openCashfreeCheckoutModal({
+          environment: gwOrder.environment || 'sandbox',
+          paymentSessionId: gwOrder.paymentSessionId,
+          onComplete: async () => {
+            await apiFetch(`/payments/track/${token}/gateway/verify`, {
+              method: 'POST',
+              body: JSON.stringify({
+                gatewayOrderId: gwOrder.gatewayOrderId,
+              }),
+            });
+            await fetchOrder();
+          },
+        });
+        return;
+      }
+
+      if (!gwOrder.keyId) {
+        throw new Error('Gateway key missing on server.');
       }
 
       await openRazorpayCheckoutModal({
-        keyId: rzOrder.keyId,
-        amountPaise: rzOrder.amountPaise,
-        gatewayOrderId: rzOrder.gatewayOrderId,
-        name: rzOrder.shopName || 'Print Hub',
-        description: `Print Order ${rzOrder.orderCode}`,
+        keyId: gwOrder.keyId,
+        amountPaise: gwOrder.amountPaise,
+        gatewayOrderId: gwOrder.gatewayOrderId,
+        name: gwOrder.shopName || 'Print Hub',
+        description: `Print Order ${gwOrder.orderCode}`,
         onSuccess: async (resp) => {
-          await apiFetch(`/payments/track/${token}/razorpay/verify`, {
+          await apiFetch(`/payments/track/${token}/gateway/verify`, {
             method: 'POST',
             body: JSON.stringify({
               gatewayOrderId: resp.razorpay_order_id,
@@ -136,7 +166,7 @@ export default function TrackOrderPage({
         onDismiss: () => setPayBusy(false),
       });
     } catch (err) {
-      setPayError(err instanceof Error ? err.message : 'Unable to start Razorpay checkout.');
+      setPayError(err instanceof Error ? err.message : 'Unable to start online checkout.');
     } finally {
       setPayBusy(false);
     }
@@ -147,7 +177,7 @@ export default function TrackOrderPage({
     setPayBusy(true);
     setPayError(null);
     try {
-      await apiFetch(`/payments/track/${token}/razorpay/simulate`, {
+      await apiFetch(`/payments/track/${token}/gateway/simulate`, {
         method: 'POST',
         body: JSON.stringify({ gatewayOrderId: simGatewayOrderId }),
       });
@@ -314,8 +344,8 @@ export default function TrackOrderPage({
           )}
         </div>
 
-        {/* Razorpay Automatic Payment Card */}
-        {order.paymentMethod === 'razorpay' &&
+        {/* Automatic Online Payment Gateway Card */}
+        {['razorpay', 'cashfree'].includes(order.paymentMethod) &&
           !['rejected', 'cancelled', 'expired'].includes(order.status) && (
             <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -334,7 +364,9 @@ export default function TrackOrderPage({
               ) : (
                 <div className="mt-3 space-y-3">
                   <p className="text-xs text-slate-600">
-                    Complete payment via Razorpay (UPI, GPay, PhonePe, Cards, Netbanking) to start printing automatically.
+                    Complete payment via{' '}
+                    {order.paymentMethod === 'cashfree' ? 'Cashfree' : 'Razorpay'}{' '}
+                    (UPI, GPay, PhonePe, Cards, Netbanking) to start printing automatically.
                   </p>
                   {payError && (
                     <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
@@ -344,10 +376,10 @@ export default function TrackOrderPage({
                   {simGatewayOrderId ? (
                     <div className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
                       <p className="font-bold">
-                        Razorpay Test Simulator (Order: {simGatewayOrderId})
+                        {simProvider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Test Simulator (Order: {simGatewayOrderId})
                       </p>
                       <p>
-                        Live/Test Razorpay keys are not set in `.env`; click below to complete HMAC-signed test verification.
+                        Gateway keys are not set; click below to complete HMAC-signed test verification.
                       </p>
                       <div className="flex gap-2">
                         <button
@@ -371,7 +403,7 @@ export default function TrackOrderPage({
                     <button
                       type="button"
                       disabled={payBusy}
-                      onClick={handleStartRazorpayPayment}
+                      onClick={handleStartGatewayPayment}
                       className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
                     >
                       <CreditCard className="h-4 w-4" />

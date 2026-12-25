@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { GatewayProvider } from '@printhub/shared';
+import { getEnvConfig } from '../common/config/env';
 import { DatabaseService } from '../database/database.service';
 import { CryptoService } from '../security/crypto.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -31,6 +33,7 @@ export class StaticUpiQrAdapter implements PaymentProviderAdapter {
 
 @Injectable()
 export class PaymentsService {
+  private readonly env = getEnvConfig();
   private readonly defaultProvider: PaymentProviderAdapter =
     new StaticUpiQrAdapter();
 
@@ -77,8 +80,8 @@ export class PaymentsService {
       throw new NotFoundException('Order not found for this tracking link.');
     }
     const order = res.rows[0];
-    if (order.payment_method !== 'razorpay') {
-      throw new BadRequestException('Order is not configured for Razorpay online payment.');
+    if (!['razorpay', 'cashfree'].includes(order.payment_method)) {
+      throw new BadRequestException('Order is not configured for online gateway payment.');
     }
     if (order.payment_status === 'verified') {
       throw new BadRequestException('Order payment is already verified.');
@@ -92,6 +95,8 @@ export class PaymentsService {
       amountInr,
       receipt: order.order_code,
       shopId: order.shop_id,
+      customerName: order.customer_label,
+      returnUrl: `${this.env.appPublicUrl}/track/${trackingToken}`,
       notes: {
         kind: 'customer_order',
         orderId: order.id,
@@ -109,7 +114,7 @@ export class PaymentsService {
       [
         order.id,
         rzOrder.gatewayOrderId,
-        rzOrder.isSimulated ? 'razorpay_simulator' : 'razorpay',
+        rzOrder.isSimulated ? `${rzOrder.provider}_simulator` : rzOrder.provider,
       ],
     );
 
@@ -133,9 +138,15 @@ export class PaymentsService {
     const shopId = ordRes.rows[0]?.shop_id;
     const gwStatus = await this.gateway.getStatus(shopId);
     if (gwStatus.mode !== 'simulator') {
-      throw new ForbiddenException('Test simulator is disabled when live/test Razorpay keys are active or in production.');
+      throw new ForbiddenException(
+        'Test simulator is disabled when live/test gateway keys are active or in production.',
+      );
     }
-    const gatewayPaymentId = `pay_sim_${crypto.randomBytes(8).toString('hex')}`;
+    const prefix =
+      gatewayOrderId.startsWith('cf_ord_sim_') || gwStatus.provider === 'cashfree'
+        ? 'cf_pay_sim_'
+        : 'pay_sim_';
+    const gatewayPaymentId = `${prefix}${crypto.randomBytes(8).toString('hex')}`;
     const signature = this.gateway.signSimulatedCheckout(
       gatewayOrderId,
       gatewayPaymentId,
@@ -151,8 +162,8 @@ export class PaymentsService {
     trackingToken: string,
     dto: {
       gatewayOrderId: string;
-      gatewayPaymentId: string;
-      signature: string;
+      gatewayPaymentId?: string;
+      signature?: string;
     },
   ) {
     const tokenHash = this.crypto.hashToken(trackingToken);
@@ -180,8 +191,8 @@ export class PaymentsService {
       throw new NotFoundException('Order not found for this tracking link.');
     }
     const order = res.rows[0];
-    if (order.payment_method !== 'razorpay') {
-      throw new BadRequestException('Order is not configured for Razorpay.');
+    if (!['razorpay', 'cashfree'].includes(order.payment_method)) {
+      throw new BadRequestException('Order is not configured for online gateway payment.');
     }
     if (order.payment_status === 'verified') {
       return { ok: true, paymentStatus: 'verified', alreadyVerified: true };
@@ -190,15 +201,18 @@ export class PaymentsService {
       !order.gateway_order_id ||
       order.gateway_order_id !== dto.gatewayOrderId
     ) {
-      throw new BadRequestException('Razorpay order ID mismatch.');
+      throw new BadRequestException('Gateway order ID mismatch.');
     }
 
-    const valid = await this.gateway.verifyCheckoutSignature({
-      ...dto,
+    const verified = await this.gateway.verifyOrderPayment({
+      gatewayOrderId: dto.gatewayOrderId,
+      gatewayPaymentId: dto.gatewayPaymentId,
+      signature: dto.signature,
+      expectedAmountInr: Number(order.total_amount),
       shopId: order.shop_id,
     });
-    if (!valid) {
-      throw new BadRequestException('Invalid Razorpay payment signature.');
+    if (!verified.ok || !verified.gatewayPaymentId) {
+      throw new BadRequestException('Unable to verify online payment.');
     }
 
     return this.markOrderRazorpayVerified({
@@ -209,8 +223,9 @@ export class PaymentsService {
       orderStatus: order.status,
       totalAmount: Number(order.total_amount),
       gatewayOrderId: dto.gatewayOrderId,
-      gatewayPaymentId: dto.gatewayPaymentId,
-      signature: dto.signature,
+      gatewayPaymentId: verified.gatewayPaymentId,
+      signature: dto.signature || null,
+      provider: verified.provider,
       source: 'checkout_verify',
     });
   }
@@ -225,8 +240,11 @@ export class PaymentsService {
     gatewayOrderId: string;
     gatewayPaymentId: string;
     signature: string | null;
+    provider?: GatewayProvider;
     source: 'checkout_verify' | 'webhook';
   }) {
+    const providerLabel =
+      params.provider === 'cashfree' ? 'Cashfree' : 'Razorpay';
     await this.db.withTransaction(async (client) => {
       await client.query(
         `UPDATE payments
@@ -245,7 +263,7 @@ export class PaymentsService {
           params.gatewayPaymentId,
           params.gatewayOrderId,
           params.signature,
-          `Automatically verified via Razorpay (${params.source})`,
+          `Automatically verified via ${providerLabel} (${params.source})`,
         ],
       );
 
@@ -281,12 +299,12 @@ export class PaymentsService {
         orderId: params.orderId,
         severity: 'success',
         title: `Paid Online — ${params.orderCode}`,
-        body: `₹${params.totalAmount.toFixed(2)} verified via Razorpay (${params.gatewayPaymentId}).`,
+        body: `₹${params.totalAmount.toFixed(2)} verified via ${providerLabel} (${params.gatewayPaymentId}).`,
         event: 'order.created',
         payload: {
           orderId: params.orderId,
           orderCode: params.orderCode,
-          paymentMethod: 'razorpay',
+          paymentMethod: params.provider || 'razorpay',
           paymentStatus: 'verified',
           status: autoAccepted ? 'queued' : 'pending',
         },
@@ -297,8 +315,8 @@ export class PaymentsService {
         orderCode: params.orderCode,
         title: 'Online Payment Verified',
         body: autoAccepted
-          ? 'Payment verified via Razorpay and your print job is queued.'
-          : 'Payment verified via Razorpay. Waiting for shopkeeper acceptance.',
+          ? `Payment verified via ${providerLabel} and your print job is queued.`
+          : `Payment verified via ${providerLabel}. Waiting for shopkeeper acceptance.`,
         event: 'order.updated',
         payload: {
           paymentStatus: 'verified',
@@ -308,7 +326,10 @@ export class PaymentsService {
       this.audit.log({
         actorType: 'system',
         shopId: params.shopId,
-        action: 'payment.razorpay_verified',
+        action:
+          params.provider === 'cashfree'
+            ? 'payment.cashfree_verified'
+            : 'payment.razorpay_verified',
         resourceType: 'order',
         resourceId: params.orderId,
         metadata: {
@@ -339,11 +360,12 @@ export class PaymentsService {
       total_amount: string;
       payment_method: string;
       payment_status: string;
+      gateway_order_id: string | null;
       gateway_payment_id: string | null;
       gateway_refund_id: string | null;
     }>(
       `SELECT o.order_code, o.total_amount, o.payment_method, o.payment_status,
-              p.gateway_payment_id, p.gateway_refund_id
+              p.gateway_order_id, p.gateway_payment_id, p.gateway_refund_id
        FROM orders o
        JOIN payments p ON p.order_id = o.id
        WHERE o.id = $1 AND o.shop_id = $2`,
@@ -353,23 +375,27 @@ export class PaymentsService {
       throw new NotFoundException('Order payment record not found.');
     }
     const row = res.rows[0];
-    if (row.payment_method !== 'razorpay' || !row.gateway_payment_id) {
+    if (!['razorpay', 'cashfree'].includes(row.payment_method) || !row.gateway_payment_id) {
       throw new BadRequestException(
-        'Automatic gateway refund is only available for verified Razorpay payments.',
+        'Automatic gateway refund is only available for verified online gateway payments.',
       );
     }
+    const providerLabel =
+      row.payment_method === 'cashfree' ? 'Cashfree' : 'Razorpay';
     if (row.gateway_refund_id) {
       return {
         refundId: row.gateway_refund_id,
-        refundInstructions: `Automatic Razorpay refund already processed (Refund ID: ${row.gateway_refund_id}).`,
+        refundInstructions: `Automatic ${providerLabel} refund already processed (Refund ID: ${row.gateway_refund_id}).`,
       };
     }
 
     const amountInr = Number(row.total_amount);
     const refund = await this.gateway.createRefund({
+      gatewayOrderId: row.gateway_order_id || undefined,
       gatewayPaymentId: row.gateway_payment_id,
       amountInr,
       shopId: params.shopId,
+      providerHint: row.payment_method === 'cashfree' ? 'cashfree' : 'razorpay',
       notes: {
         orderId: params.orderId,
         orderCode: row.order_code,
@@ -377,7 +403,7 @@ export class PaymentsService {
       },
     });
 
-    const noteText = `Automatic refund ₹${amountInr.toFixed(2)} initiated via Razorpay (Refund ID: ${refund.refundId}). Usually settles in 3–5 business days.`;
+    const noteText = `Automatic refund ₹${amountInr.toFixed(2)} initiated via ${providerLabel} (Refund ID: ${refund.refundId}). Usually settles in 3–5 business days.`;
 
     await this.db.withTransaction(async (client) => {
       await client.query(
@@ -428,7 +454,10 @@ export class PaymentsService {
       throw new NotFoundException('Order not found.');
     }
     const order = res.rows[0];
-    if (order.payment_method === 'razorpay' && order.payment_status === 'verified') {
+    if (
+      ['razorpay', 'cashfree'].includes(order.payment_method) &&
+      order.payment_status === 'verified'
+    ) {
       const refunded = await this.issueAutomaticRazorpayRefund({
         orderId: order.id,
         shopId: order.shop_id,
@@ -581,6 +610,149 @@ export class PaymentsService {
             gatewayOrderId,
             gatewayPaymentId,
             signature: null,
+            provider: 'razorpay',
+            source: 'webhook',
+          });
+        }
+      }
+    }
+
+    return { ok: true, eventId, eventType };
+  }
+
+  async handleCashfreeWebhook(
+    rawBody: Buffer | string,
+    signature: string | undefined,
+    timestamp: string | undefined,
+    payload: Record<string, unknown>,
+  ) {
+    const dataObj = (payload.data as Record<string, unknown>) || {};
+    const orderObj = (dataObj.order as Record<string, unknown>) || {};
+    const paymentObj = (dataObj.payment as Record<string, unknown>) || {};
+    const tags = (orderObj.order_tags as Record<string, string>) || {};
+    const webhookShopId =
+      tags.kind === 'customer_order' && tags.shopId ? tags.shopId : undefined;
+
+    if (
+      !(await this.gateway.verifyCashfreeWebhookSignature(
+        rawBody,
+        signature,
+        timestamp,
+        webhookShopId,
+      ))
+    ) {
+      throw new ForbiddenException('Invalid Cashfree webhook signature.');
+    }
+
+    const eventType = String(payload.type || payload.event || 'unknown');
+    const gatewayOrderId = String(orderObj.order_id || '');
+    const gatewayPaymentId = String(paymentObj.cf_payment_id || '');
+    const eventId = `cf:${eventType}:${gatewayPaymentId || gatewayOrderId || crypto.createHash('sha256').update(rawBody).digest('hex').slice(0, 16)}`;
+
+    const ins = await this.db.query(
+      `INSERT INTO payment_gateway_events (provider, event_id, event_type, payload)
+       VALUES ('cashfree', $1, $2, $3::jsonb)
+       ON CONFLICT (event_id) DO NOTHING
+       RETURNING id`,
+      [eventId, eventType, JSON.stringify(payload)],
+    );
+    if (ins.rowCount === 0) {
+      return { ok: true, duplicate: true };
+    }
+
+    if (
+      eventType === 'PAYMENT_SUCCESS_WEBHOOK' &&
+      paymentObj.payment_status === 'SUCCESS' &&
+      gatewayOrderId &&
+      gatewayPaymentId
+    ) {
+      if (tags.kind === 'shop_subscription' && tags.shopId) {
+        const subRes = await this.db.query<{
+          id: string;
+          current_period_end: string | null;
+          monthly_price_inr: string;
+        }>(
+          `SELECT id, current_period_end, monthly_price_inr FROM subscriptions WHERE shop_id = $1`,
+          [tags.shopId],
+        );
+        if (subRes.rowCount && subRes.rowCount > 0) {
+          const existingPay = await this.db.query(
+            `SELECT 1 FROM subscription_payments WHERE gateway_payment_id = $1`,
+            [gatewayPaymentId],
+          );
+          if (!existingPay.rowCount || existingPay.rowCount === 0) {
+            const sub = subRes.rows[0];
+            const amountInr = Number(sub.monthly_price_inr || 199);
+            const startFrom =
+              sub.current_period_end && new Date(sub.current_period_end) > new Date()
+                ? new Date(sub.current_period_end)
+                : new Date();
+            const periodEnd = new Date(startFrom);
+            periodEnd.setDate(periodEnd.getDate() + 30);
+
+            await this.db.withTransaction(async (client) => {
+              await client.query(
+                `UPDATE subscriptions
+                 SET status = 'active',
+                     current_period_start = $2,
+                     current_period_end = $3,
+                     grace_ends_at = NULL,
+                     updated_at = NOW()
+                 WHERE id = $1`,
+                [sub.id, startFrom.toISOString(), periodEnd.toISOString()],
+              );
+              await client.query(
+                `INSERT INTO subscription_payments (
+                  subscription_id, shop_id, amount_inr, status, payment_reference,
+                  provider_name, gateway_order_id, gateway_payment_id, period_start, period_end
+                ) VALUES ($1, $2, $3, 'paid', $4, 'cashfree', $5, $4, $6, $7)`,
+                [
+                  sub.id,
+                  tags.shopId,
+                  amountInr,
+                  gatewayPaymentId,
+                  gatewayOrderId,
+                  startFrom.toISOString(),
+                  periodEnd.toISOString(),
+                ],
+              );
+              await client.query(
+                `UPDATE shops SET status = 'active', updated_at = NOW() WHERE id = $1 AND status = 'suspended'`,
+                [tags.shopId],
+              );
+            });
+          }
+        }
+      } else {
+        const ordRes = await this.db.query<{
+          id: string;
+          order_code: string;
+          shop_id: string;
+          acceptance_mode: string;
+          status: string;
+          payment_status: string;
+          total_amount: string;
+        }>(
+          `SELECT o.id, o.order_code, o.shop_id, s.acceptance_mode, o.status, o.payment_status, o.total_amount
+           FROM payments p
+           JOIN orders o ON o.id = p.order_id
+           JOIN shops s ON s.id = o.shop_id
+           WHERE p.gateway_order_id = $1`,
+          [gatewayOrderId],
+        );
+        if (ordRes.rowCount && ordRes.rowCount > 0 && ordRes.rows[0].payment_status !== 'verified') {
+          const ord = ordRes.rows[0];
+          await this.markOrderRazorpayVerified({
+            orderId: ord.id,
+            orderCode: ord.order_code,
+            shopId: ord.shop_id,
+            acceptanceMode: ord.acceptance_mode,
+            orderStatus: ord.status,
+            totalAmount: Number(ord.total_amount),
+            gatewayOrderId,
+            gatewayPaymentId,
+            signature: null,
+            provider: 'cashfree',
             source: 'webhook',
           });
         }

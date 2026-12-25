@@ -1,10 +1,17 @@
+export type GatewayProvider = 'razorpay' | 'cashfree';
+export type GatewayEnvironment = 'sandbox' | 'production';
+
 export interface GatewayStatus {
-  provider: 'razorpay';
+  provider: GatewayProvider;
+  environment?: GatewayEnvironment;
   configured: boolean;
   available: boolean;
+  isEnabled?: boolean;
   mode: 'live' | 'test_key' | 'simulator' | 'unconfigured';
+  source?: 'shop' | 'platform' | 'env' | 'none';
   keyId: string | null;
   webhookConfigured: boolean;
+  simulatorEnabled?: boolean;
   supportsAutomaticVerification: boolean;
   supportsAutomaticRefund: boolean;
 }
@@ -12,10 +19,17 @@ export interface GatewayStatus {
 declare global {
   interface Window {
     Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+    Cashfree?: (config: { mode: 'sandbox' | 'production' }) => {
+      checkout: (options: {
+        paymentSessionId: string;
+        redirectTarget?: '_modal' | '_self' | '_blank';
+      }) => Promise<{ error?: { message?: string }; redirect?: boolean; paymentDetails?: unknown }>;
+    };
   }
 }
 
-let scriptPromise: Promise<void> | null = null;
+let rzpScriptPromise: Promise<void> | null = null;
+let cfScriptPromise: Promise<void> | null = null;
 
 export function loadRazorpayCheckoutScript(): Promise<void> {
   if (typeof window === 'undefined') {
@@ -24,20 +38,43 @@ export function loadRazorpayCheckoutScript(): Promise<void> {
   if (window.Razorpay) {
     return Promise.resolve();
   }
-  if (!scriptPromise) {
-    scriptPromise = new Promise<void>((resolve, reject) => {
+  if (!rzpScriptPromise) {
+    rzpScriptPromise = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script');
       script.src = 'https://checkout.razorpay.com/v1/checkout.js';
       script.async = true;
       script.onload = () => resolve();
       script.onerror = () => {
-        scriptPromise = null;
+        rzpScriptPromise = null;
         reject(new Error('Unable to load Razorpay Checkout script.'));
       };
       document.body.appendChild(script);
     });
   }
-  return scriptPromise;
+  return rzpScriptPromise;
+}
+
+export function loadCashfreeCheckoutScript(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Cashfree requires browser context.'));
+  }
+  if (window.Cashfree) {
+    return Promise.resolve();
+  }
+  if (!cfScriptPromise) {
+    cfScriptPromise = new Promise<void>((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        cfScriptPromise = null;
+        reject(new Error('Unable to load Cashfree JS SDK v3.'));
+      };
+      document.body.appendChild(script);
+    });
+  }
+  return cfScriptPromise;
 }
 
 export async function openRazorpayCheckoutModal(params: {
@@ -73,4 +110,26 @@ export async function openRazorpayCheckoutModal(params: {
     },
   });
   rzp.open();
+}
+
+export async function openCashfreeCheckoutModal(params: {
+  environment: GatewayEnvironment;
+  paymentSessionId: string;
+  onComplete: () => void | Promise<void>;
+}): Promise<void> {
+  await loadCashfreeCheckoutScript();
+  if (!window.Cashfree) {
+    throw new Error('Cashfree SDK unavailable.');
+  }
+  const cashfree = window.Cashfree({
+    mode: params.environment === 'production' ? 'production' : 'sandbox',
+  });
+  const result = await cashfree.checkout({
+    paymentSessionId: params.paymentSessionId,
+    redirectTarget: '_modal',
+  });
+  if (result?.error) {
+    throw new Error(result.error.message || 'Cashfree checkout cancelled or failed.');
+  }
+  await params.onComplete();
 }

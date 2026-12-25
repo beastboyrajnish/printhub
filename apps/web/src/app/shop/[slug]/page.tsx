@@ -133,7 +133,7 @@ export default function ShopQrPage({
   const [duplex, setDuplex] = useState<DuplexMode>('single');
   const [customerLabel, setCustomerLabel] = useState('');
   const [customerNote, setCustomerNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash' | 'razorpay'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash' | 'razorpay' | 'cashfree'>('cash');
 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -148,7 +148,7 @@ export default function ShopQrPage({
         if (active) {
           setShop(data);
           if (data.gateway?.available) {
-            setPaymentMethod('razorpay');
+            setPaymentMethod(data.gateway.provider === 'cashfree' ? 'cashfree' : 'razorpay');
           } else if (data.hasUpiQr || data.upiId) {
             setPaymentMethod('upi');
           } else {
@@ -1206,9 +1206,13 @@ export default function ShopQrPage({
                   <button
                     type="button"
                     disabled={!shop.gateway?.available}
-                    onClick={() => setPaymentMethod('razorpay')}
+                    onClick={() =>
+                      setPaymentMethod(
+                        shop.gateway?.provider === 'cashfree' ? 'cashfree' : 'razorpay',
+                      )
+                    }
                     className={`flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center text-xs font-semibold transition ${
-                      paymentMethod === 'razorpay'
+                      paymentMethod === 'razorpay' || paymentMethod === 'cashfree'
                         ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
                         : 'border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40'
                     }`}
@@ -1217,9 +1221,11 @@ export default function ShopQrPage({
                     <span>Pay Online</span>
                     <span className="text-[10px] font-normal text-slate-500">
                       {shop.gateway?.mode === 'simulator'
-                        ? 'Razorpay Sim'
+                        ? `${shop.gateway?.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Sim`
                         : shop.gateway?.available
-                          ? 'UPI / Card'
+                          ? shop.gateway?.provider === 'cashfree'
+                            ? 'Cashfree UPI/Card'
+                            : 'UPI / Card'
                           : 'Off'}
                     </span>
                   </button>
@@ -1256,9 +1262,11 @@ export default function ShopQrPage({
                   </button>
                 </div>
 
-                {paymentMethod === 'razorpay' ? (
+                {paymentMethod === 'razorpay' || paymentMethod === 'cashfree' ? (
                   <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
-                    Automatic verification via Razorpay (UPI, GPay, PhonePe, Cards) for{' '}
+                    Automatic verification via{' '}
+                    {shop.gateway?.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'}{' '}
+                    (UPI, GPay, PhonePe, Cards) for{' '}
                     <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> — auto-refunded if rejected.
                   </p>
                 ) : paymentMethod === 'upi' ? (

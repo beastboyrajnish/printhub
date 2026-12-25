@@ -1018,5 +1018,138 @@ describe('Print Hub Complete End-to-End Workflows', () => {
           .send({ isEnabled: true, simulatorEnabled: true, clearKeys: true });
       }
     });
+
+    it('supports Cashfree Payments (Admin & Shop config, subscription, customer checkout, auto-refund & webhook)', async () => {
+      try {
+        // 1. Switch Platform & Shop to Cashfree Sandbox + Simulator
+        const adminCf = await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            provider: 'cashfree',
+            environment: 'sandbox',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          })
+          .expect(200);
+        expect(adminCf.body.provider).toBe('cashfree');
+        expect(adminCf.body.effectiveStatus.provider).toBe('cashfree');
+        expect(adminCf.body.effectiveStatus.mode).toBe('simulator');
+
+        const shopCf = await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            provider: 'cashfree',
+            environment: 'sandbox',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          })
+          .expect(200);
+        expect(shopCf.body.provider).toBe('cashfree');
+
+        const pubShop = await request(app.getHttpServer())
+          .get('/shops/public/campus-copy-center')
+          .expect(200);
+        expect(pubShop.body.gateway?.provider).toBe('cashfree');
+        expect(pubShop.body.gateway?.available).toBe(true);
+
+        // 2. Shopkeeper pays ₹199 subscription via unified Cashfree gateway route
+        const subOrd = await request(app.getHttpServer())
+          .post('/subscriptions/me/gateway/order')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .expect(201);
+        expect(subOrd.body.provider).toBe('cashfree');
+        expect(subOrd.body.gatewayOrderId).toMatch(/^cf_ord_sim_/);
+        expect(subOrd.body.paymentSessionId).toMatch(/^session_sim_/);
+
+        const subVerify = await request(app.getHttpServer())
+          .post('/subscriptions/me/gateway/simulate')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({ gatewayOrderId: subOrd.body.gatewayOrderId })
+          .expect(201);
+        expect(subVerify.body.payments[0].provider_name).toBe('cashfree_simulator');
+
+        // 3. Customer submits Cashfree order and verifies checkout
+        const ordRes = await request(app.getHttpServer())
+          .post('/orders/shop/campus-copy-center')
+          .attach('document', samplePdf, {
+            filename: 'cashfree-checkout.pdf',
+            contentType: 'application/pdf',
+          })
+          .field(
+            'payload',
+            JSON.stringify({
+              customerLabel: 'Cashfree Customer',
+              templateType: 'normal',
+              copies: 1,
+              paperSize: 'A4',
+              colorMode: 'bw',
+              duplex: 'single',
+              paymentMethod: 'cashfree',
+            }),
+          )
+          .expect(201);
+        expect(ordRes.body.paymentMethod).toBe('cashfree');
+        expect(ordRes.body.status).toBe('payment_pending');
+
+        const gwOrd = await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/order`)
+          .expect(201);
+        expect(gwOrd.body.provider).toBe('cashfree');
+        expect(gwOrd.body.gatewayOrderId).toMatch(/^cf_ord_sim_/);
+
+        const gwPaid = await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/simulate`)
+          .send({ gatewayOrderId: gwOrd.body.gatewayOrderId })
+          .expect(201);
+        expect(gwPaid.body.paymentStatus).toBe('verified');
+        expect(gwPaid.body.gatewayPaymentId).toMatch(/^cf_pay_sim_/);
+
+        // 4. Rejecting verified Cashfree order triggers automatic refund
+        const rej = await request(app.getHttpServer())
+          .post(`/orders/${ordRes.body.orderId}/reject`)
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({ reason: 'Paper out for Cashfree test' })
+          .expect(201);
+        expect(rej.body.status).toBe('rejected');
+        expect(rej.body.refundInstructions).toContain('Cashfree');
+
+        const trackedRefund = await request(app.getHttpServer())
+          .get(`/orders/track/${ordRes.body.trackingToken}`)
+          .expect(200);
+        expect(trackedRefund.body.order.paymentStatus).toBe('refunded');
+        expect(trackedRefund.body.payment.gatewayRefundId).toMatch(/^rfnd_sim_/);
+
+        // 5. Cashfree webhook rejects forged signature
+        await request(app.getHttpServer())
+          .post('/payments/webhook/cashfree')
+          .set('x-webhook-signature', 'forged')
+          .set('x-webhook-timestamp', '1735170000000')
+          .send({ type: 'PAYMENT_SUCCESS_WEBHOOK', data: {} })
+          .expect(403);
+      } finally {
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            provider: 'razorpay',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
+        await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            provider: 'razorpay',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
+      }
+    });
   });
 });

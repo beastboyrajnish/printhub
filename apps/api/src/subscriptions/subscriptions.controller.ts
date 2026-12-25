@@ -46,6 +46,55 @@ export class SubscriptionsController {
     );
   }
 
+  @Post('me/gateway/order')
+  createGatewayOrder(@CurrentUser() user: JwtUserPayload) {
+    if (user.role === 'staff' && !user.permissions?.manageSubscription) {
+      throw new ForbiddenException(
+        'Staff accounts cannot manage subscriptions unless authorized.',
+      );
+    }
+    return this.subscriptions.createSubscriptionRazorpayOrder(user.shopId!);
+  }
+
+  @Post('me/gateway/verify')
+  verifyGatewayOrder(
+    @CurrentUser() user: JwtUserPayload,
+    @Body()
+    body: {
+      gatewayOrderId: string;
+      gatewayPaymentId?: string;
+      signature?: string;
+    },
+  ) {
+    if (user.role === 'staff' && !user.permissions?.manageSubscription) {
+      throw new ForbiddenException(
+        'Staff accounts cannot manage subscriptions unless authorized.',
+      );
+    }
+    return this.subscriptions.verifyRazorpaySubscription(
+      user.shopId!,
+      user.sub,
+      body,
+    );
+  }
+
+  @Post('me/gateway/simulate')
+  simulateGatewayOrder(
+    @CurrentUser() user: JwtUserPayload,
+    @Body() body: { gatewayOrderId: string },
+  ) {
+    if (user.role === 'staff' && !user.permissions?.manageSubscription) {
+      throw new ForbiddenException(
+        'Staff accounts cannot manage subscriptions unless authorized.',
+      );
+    }
+    return this.subscriptions.simulateRazorpaySubscription(
+      user.shopId!,
+      user.sub,
+      body.gatewayOrderId,
+    );
+  }
+
   @Post('me/razorpay/order')
   createRazorpayOrder(@CurrentUser() user: JwtUserPayload) {
     if (user.role === 'staff' && !user.permissions?.manageSubscription) {

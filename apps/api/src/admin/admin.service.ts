@@ -295,6 +295,8 @@ export class AdminService {
   async savePlatformGatewayConfig(
     adminId: string,
     body: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
       keyId?: string;
@@ -306,6 +308,8 @@ export class AdminService {
     const saved = await this.gateway.saveConfig({
       scope: 'platform',
       actorId: adminId,
+      provider: body.provider,
+      environment: body.environment,
       isEnabled: body.isEnabled,
       simulatorEnabled: body.simulatorEnabled,
       keyId: body.keyId,
@@ -319,6 +323,8 @@ export class AdminService {
       action: 'admin.platform_gateway_updated',
       resourceType: 'payment_gateway',
       metadata: {
+        provider: saved.provider,
+        environment: saved.environment,
         isEnabled: saved.isEnabled,
         simulatorEnabled: saved.simulatorEnabled,
         hasKeys: Boolean(saved.keyId && saved.hasKeySecret),
@@ -327,9 +333,16 @@ export class AdminService {
     return saved;
   }
 
-  async testPlatformGatewayConnection(body?: { keyId?: string; keySecret?: string }) {
+  async testPlatformGatewayConnection(body?: {
+    provider?: 'razorpay' | 'cashfree';
+    environment?: 'sandbox' | 'production';
+    keyId?: string;
+    keySecret?: string;
+  }) {
     return this.gateway.testConnection({
       scope: 'platform',
+      provider: body?.provider,
+      environment: body?.environment,
       keyId: body?.keyId,
       keySecret: body?.keySecret,
     });

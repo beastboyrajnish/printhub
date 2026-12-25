@@ -559,6 +559,8 @@ export class ShopsService {
     shopId: string,
     actorId: string,
     body: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
       keyId?: string;
@@ -571,6 +573,8 @@ export class ShopsService {
       scope: 'shop',
       shopId,
       actorId,
+      provider: body.provider,
+      environment: body.environment,
       isEnabled: body.isEnabled,
       simulatorEnabled: body.simulatorEnabled,
       keyId: body.keyId,
@@ -586,6 +590,8 @@ export class ShopsService {
       resourceType: 'shop',
       resourceId: shopId,
       metadata: {
+        provider: saved.provider,
+        environment: saved.environment,
         isEnabled: saved.isEnabled,
         hasOwnKeys: Boolean(saved.keyId && saved.hasKeySecret),
       },
@@ -595,11 +601,18 @@ export class ShopsService {
 
   async testShopGatewayConnection(
     shopId: string,
-    body?: { keyId?: string; keySecret?: string },
+    body?: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
+      keyId?: string;
+      keySecret?: string;
+    },
   ) {
     return this.gateway.testConnection({
       scope: 'shop',
       shopId,
+      provider: body?.provider,
+      environment: body?.environment,
       keyId: body?.keyId,
       keySecret: body?.keySecret,
     });

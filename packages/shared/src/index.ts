@@ -21,7 +21,9 @@ export type OrderStatus =
   | 'print_failed'
   | 'expired';
 
-export type PaymentMethod = 'upi' | 'cash' | 'razorpay';
+export type GatewayProvider = 'razorpay' | 'cashfree';
+export type GatewayEnvironment = 'sandbox' | 'production';
+export type PaymentMethod = 'upi' | 'cash' | 'razorpay' | 'cashfree';
 export type PaymentVerificationStatus =
   | 'unpaid'
   | 'reported'

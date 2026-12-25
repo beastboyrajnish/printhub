@@ -87,6 +87,10 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
     const rzOrder = await this.gateway.createOrder({
       amountInr,
       receipt: `sub_${sub.id.slice(0, 8)}_${Date.now().toString(36)}`,
+      customerName: sub.shop_name,
+      customerEmail: sub.contact_email || undefined,
+      customerPhone: sub.contact_phone || undefined,
+      returnUrl: `${this.env.appPublicUrl}/dashboard`,
       notes: {
         kind: 'shop_subscription',
         shopId,
@@ -111,10 +115,14 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
     const gwStatus = await this.gateway.getStatus();
     if (gwStatus.mode !== 'simulator') {
       throw new ForbiddenException(
-        'Test simulator is disabled when live/test Razorpay keys are active or in production.',
+        'Test simulator is disabled when live/test gateway keys are active or in production.',
       );
     }
-    const gatewayPaymentId = `pay_sim_${crypto.randomBytes(8).toString('hex')}`;
+    const prefix =
+      gatewayOrderId.startsWith('cf_ord_sim_') || gwStatus.provider === 'cashfree'
+        ? 'cf_pay_sim_'
+        : 'pay_sim_';
+    const gatewayPaymentId = `${prefix}${crypto.randomBytes(8).toString('hex')}`;
     const signature = this.gateway.signSimulatedCheckout(
       gatewayOrderId,
       gatewayPaymentId,
@@ -131,14 +139,10 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
     actorId: string,
     dto: {
       gatewayOrderId: string;
-      gatewayPaymentId: string;
-      signature: string;
+      gatewayPaymentId?: string;
+      signature?: string;
     },
   ) {
-    if (!(await this.gateway.verifyCheckoutSignature(dto))) {
-      throw new BadRequestException('Invalid Razorpay subscription payment signature.');
-    }
-
     const subRes = await this.db.query<{
       id: string;
       current_period_end: string | null;
@@ -151,20 +155,30 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Subscription not found.');
     }
     const sub = subRes.rows[0];
+    const amount = Number(sub.monthly_price_inr || this.env.subscriptionPriceInr);
+
+    const verified = await this.gateway.verifyOrderPayment({
+      gatewayOrderId: dto.gatewayOrderId,
+      gatewayPaymentId: dto.gatewayPaymentId,
+      signature: dto.signature,
+      expectedAmountInr: amount,
+    });
+    if (!verified.ok || !verified.gatewayPaymentId) {
+      throw new BadRequestException('Invalid subscription payment verification.');
+    }
 
     // Idempotent check
     const existing = await this.db.query(
       `SELECT 1 FROM subscription_payments WHERE gateway_payment_id = $1`,
-      [dto.gatewayPaymentId],
+      [verified.gatewayPaymentId],
     );
     if (existing.rowCount && existing.rowCount > 0) {
       return this.getForShop(shopId);
     }
 
-    const amount = Number(sub.monthly_price_inr || this.env.subscriptionPriceInr);
-    const providerName = dto.gatewayOrderId.startsWith('order_sim_')
-      ? 'razorpay_simulator'
-      : 'razorpay';
+    const providerName = verified.isSimulated
+      ? `${verified.provider}_simulator`
+      : verified.provider;
 
     await this.db.withTransaction(async (client) => {
       const startFrom =
@@ -195,10 +209,10 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
           sub.id,
           shopId,
           amount,
-          dto.gatewayPaymentId,
+          verified.gatewayPaymentId,
           providerName,
           dto.gatewayOrderId,
-          dto.signature,
+          dto.signature || null,
           startFrom.toISOString(),
           periodEnd.toISOString(),
         ],
@@ -221,7 +235,7 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
         providerName,
         amountInr: amount,
         gatewayOrderId: dto.gatewayOrderId,
-        gatewayPaymentId: dto.gatewayPaymentId,
+        gatewayPaymentId: verified.gatewayPaymentId,
       },
     });
 

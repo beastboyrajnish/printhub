@@ -36,6 +36,46 @@ export class PaymentsController {
     return this.payments.handleRazorpayWebhook(raw, signature, body);
   }
 
+  @Post('webhook/cashfree')
+  cashfreeWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('x-webhook-signature') signature: string | undefined,
+    @Headers('x-webhook-timestamp') timestamp: string | undefined,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const raw = req.rawBody ?? JSON.stringify(body);
+    return this.payments.handleCashfreeWebhook(raw, signature, timestamp, body);
+  }
+
+  @Post('track/:token/gateway/order')
+  createCustomerGatewayOrder(@Param('token') token: string) {
+    return this.payments.createCustomerRazorpayOrder(token);
+  }
+
+  @Post('track/:token/gateway/verify')
+  verifyCustomerGateway(
+    @Param('token') token: string,
+    @Body()
+    body: {
+      gatewayOrderId: string;
+      gatewayPaymentId?: string;
+      signature?: string;
+    },
+  ) {
+    return this.payments.verifyCustomerRazorpayPayment(token, body);
+  }
+
+  @Post('track/:token/gateway/simulate')
+  simulateCustomerGateway(
+    @Param('token') token: string,
+    @Body() body: { gatewayOrderId: string },
+  ) {
+    return this.payments.simulateCustomerRazorpayCheckout(
+      token,
+      body.gatewayOrderId,
+    );
+  }
+
   @Post('track/:token/razorpay/order')
   createCustomerRazorpayOrder(@Param('token') token: string) {
     return this.payments.createCustomerRazorpayOrder(token);

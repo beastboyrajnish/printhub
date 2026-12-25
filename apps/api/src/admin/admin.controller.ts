@@ -101,6 +101,8 @@ export class AdminController {
     @CurrentUser() user: JwtUserPayload,
     @Body()
     body: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
       keyId?: string;
@@ -113,7 +115,15 @@ export class AdminController {
   }
 
   @Post('payments/gateway/test')
-  testGatewayConfig(@Body() body?: { keyId?: string; keySecret?: string }) {
+  testGatewayConfig(
+    @Body()
+    body?: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
+      keyId?: string;
+      keySecret?: string;
+    },
+  ) {
     return this.admin.testPlatformGatewayConnection(body);
   }
 

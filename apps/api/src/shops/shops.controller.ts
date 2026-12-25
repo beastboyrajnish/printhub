@@ -139,6 +139,8 @@ export class ShopsController {
     @CurrentUser() user: JwtUserPayload,
     @Body()
     body: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
       keyId?: string;
@@ -155,7 +157,13 @@ export class ShopsController {
   @Post('me/payment-gateway/test')
   testMyGatewayConfig(
     @CurrentUser() user: JwtUserPayload,
-    @Body() body?: { keyId?: string; keySecret?: string },
+    @Body()
+    body?: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
+      keyId?: string;
+      keySecret?: string;
+    },
   ) {
     return this.shopsService.testShopGatewayConnection(user.shopId!, body);
   }

@@ -48,6 +48,7 @@ export default function AdminDashboardPage() {
   const [paymentsData, setPaymentsData] = useState<{
     gatewayStatus?: {
       provider: string;
+      environment?: 'sandbox' | 'production';
       configured: boolean;
       available: boolean;
       isEnabled?: boolean;
@@ -58,6 +59,8 @@ export default function AdminDashboardPage() {
       simulatorEnabled?: boolean;
     };
     platformGatewayConfig?: {
+      provider?: 'razorpay' | 'cashfree';
+      environment?: 'sandbox' | 'production';
       isEnabled: boolean;
       simulatorEnabled: boolean;
       keyId: string | null;
@@ -72,7 +75,17 @@ export default function AdminDashboardPage() {
     customerPayments: [],
     subscriptionPayments: [],
   });
-  const [gwForm, setGwForm] = useState({
+  const [gwForm, setGwForm] = useState<{
+    provider: 'razorpay' | 'cashfree';
+    environment: 'sandbox' | 'production';
+    isEnabled: boolean;
+    simulatorEnabled: boolean;
+    keyId: string;
+    keySecret: string;
+    webhookSecret: string;
+  }>({
+    provider: 'cashfree',
+    environment: 'sandbox',
     isEnabled: true,
     simulatorEnabled: false,
     keyId: '',
@@ -111,6 +124,8 @@ export default function AdminDashboardPage() {
       if (pg) {
         setGwForm((prev) => ({
           ...prev,
+          provider: pg.provider === 'cashfree' ? 'cashfree' : pg.provider === 'razorpay' ? 'razorpay' : prev.provider,
+          environment: pg.environment === 'production' ? 'production' : 'sandbox',
           isEnabled: Boolean(pg.isEnabled),
           simulatorEnabled: Boolean(pg.simulatorEnabled),
           keyId: pg.keyId || '',
@@ -218,6 +233,8 @@ export default function AdminDashboardPage() {
         method: 'PUT',
         token,
         body: JSON.stringify({
+          provider: gwForm.provider,
+          environment: gwForm.environment,
           isEnabled: gwForm.isEnabled,
           simulatorEnabled: gwForm.simulatorEnabled,
           keyId: gwForm.keyId,
@@ -226,7 +243,9 @@ export default function AdminDashboardPage() {
         }),
       });
       setGwForm((f) => ({ ...f, keySecret: '', webhookSecret: '' }));
-      setGwMsg('Platform Razorpay gateway settings saved (secrets AES-256 encrypted).');
+      setGwMsg(
+        `Platform ${gwForm.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} gateway settings saved (secrets AES-256 encrypted).`,
+      );
       await loadAll(token);
     } catch (err) {
       setGwErr(err instanceof Error ? err.message : 'Failed to save gateway settings.');
@@ -247,6 +266,8 @@ export default function AdminDashboardPage() {
           method: 'POST',
           token,
           body: JSON.stringify({
+            provider: gwForm.provider,
+            environment: gwForm.environment,
             keyId: gwForm.keyId || undefined,
             keySecret: gwForm.keySecret || undefined,
           }),
@@ -262,7 +283,7 @@ export default function AdminDashboardPage() {
 
   async function clearAdminGatewayKeys() {
     if (!token) return;
-    if (!confirm('Remove saved Razorpay API keys from Admin settings?')) return;
+    if (!confirm('Remove saved payment gateway API keys from Admin settings?')) return;
     setGwBusy(true);
     setGwMsg(null);
     setGwErr(null);
@@ -273,7 +294,7 @@ export default function AdminDashboardPage() {
         body: JSON.stringify({ clearKeys: true }),
       });
       setGwForm((f) => ({ ...f, keyId: '', keySecret: '', webhookSecret: '' }));
-      setGwMsg('Cleared saved Razorpay keys.');
+      setGwMsg('Cleared saved payment gateway keys.');
       await loadAll(token);
     } catch (err) {
       setGwErr(err instanceof Error ? err.message : 'Failed to clear keys.');
@@ -614,7 +635,7 @@ export default function AdminDashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Razorpay Automatic Payment Gateway
+                    Automatic Payment Gateway (Cashfree / Razorpay)
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-600">
                     Handles Shopkeeper ₹199/mo subscriptions, Customer online orders, signed webhooks, and automatic refunds.
@@ -632,19 +653,20 @@ export default function AdminDashboardPage() {
               </div>
               <div className="mt-3 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
                 <div>
-                  <span className="text-slate-500">Mode</span>
+                  <span className="text-slate-500">Provider / Mode</span>
                   <p className="font-bold uppercase text-slate-900">
+                    {paymentsData.gatewayStatus?.provider || 'cashfree'} •{' '}
                     {paymentsData.gatewayStatus?.mode || 'unconfigured'}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Key ID</span>
+                  <span className="text-slate-500">App ID / Key ID</span>
                   <p className="font-mono font-semibold text-slate-900">
                     {paymentsData.gatewayStatus?.keyId || 'Not set'}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Webhook Secret</span>
+                  <span className="text-slate-500">Webhook Security</span>
                   <p className="font-semibold text-slate-900">
                     {paymentsData.gatewayStatus?.webhookConfigured
                       ? 'Configured'
@@ -659,6 +681,47 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
               <form onSubmit={saveAdminGateway} className="mt-4 space-y-3 border-t border-slate-200 pt-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Platform Payment Gateway
+                    </label>
+                    <select
+                      value={gwForm.provider}
+                      onChange={(e) =>
+                        setGwForm((f) => ({
+                          ...f,
+                          provider: e.target.value as 'razorpay' | 'cashfree',
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                    >
+                      <option value="cashfree">Cashfree Payments (Recommended)</option>
+                      <option value="razorpay">Razorpay</option>
+                    </select>
+                  </div>
+                  {gwForm.provider === 'cashfree' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Cashfree Environment
+                      </label>
+                      <select
+                        value={gwForm.environment}
+                        onChange={(e) =>
+                          setGwForm((f) => ({
+                            ...f,
+                            environment: e.target.value as 'sandbox' | 'production',
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                      >
+                        <option value="sandbox">Sandbox (Test Keys)</option>
+                        <option value="production">Production (Live Keys)</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-800">
                   <label className="flex items-center gap-2">
                     <input
@@ -669,7 +732,7 @@ export default function AdminDashboardPage() {
                       }
                       className="h-4 w-4 rounded border-slate-300 text-blue-600"
                     />
-                    Enable Platform Razorpay Gateway (Shopkeeper ₹199 Subscriptions &amp; Fallback Orders)
+                    Enable Platform Gateway (Shopkeeper ₹199 Subscriptions &amp; Fallback Orders)
                   </label>
                   <label className="flex items-center gap-2">
                     <input
@@ -687,7 +750,9 @@ export default function AdminDashboardPage() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      Razorpay Key ID
+                      {gwForm.provider === 'cashfree'
+                        ? 'Cashfree App ID'
+                        : 'Razorpay Key ID'}
                     </label>
                     <input
                       type="text"
@@ -695,13 +760,19 @@ export default function AdminDashboardPage() {
                       onChange={(e) =>
                         setGwForm((f) => ({ ...f, keyId: e.target.value }))
                       }
-                      placeholder="rzp_test_... or rzp_live_..."
+                      placeholder={
+                        gwForm.provider === 'cashfree'
+                          ? 'Cashfree x-client-id'
+                          : 'rzp_test_... or rzp_live_...'
+                      }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      Razorpay Key Secret{' '}
+                      {gwForm.provider === 'cashfree'
+                        ? 'Cashfree Secret Key'
+                        : 'Razorpay Key Secret'}{' '}
                       {paymentsData.platformGatewayConfig?.hasKeySecret && (
                         <span className="text-emerald-700">(Saved)</span>
                       )}
@@ -715,7 +786,9 @@ export default function AdminDashboardPage() {
                       placeholder={
                         paymentsData.platformGatewayConfig?.hasKeySecret
                           ? 'Leave blank to keep existing'
-                          : 'Enter Razorpay Key Secret'
+                          : gwForm.provider === 'cashfree'
+                            ? 'Enter Cashfree Secret Key'
+                            : 'Enter Razorpay Key Secret'
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
@@ -734,9 +807,11 @@ export default function AdminDashboardPage() {
                         setGwForm((f) => ({ ...f, webhookSecret: e.target.value }))
                       }
                       placeholder={
-                        paymentsData.platformGatewayConfig?.hasWebhookSecret
-                          ? 'Leave blank to keep existing'
-                          : 'Optional Webhook Secret'
+                        gwForm.provider === 'cashfree'
+                          ? 'Optional (defaults to Secret Key)'
+                          : paymentsData.platformGatewayConfig?.hasWebhookSecret
+                            ? 'Leave blank to keep existing'
+                            : 'Optional Webhook Secret'
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
@@ -768,7 +843,7 @@ export default function AdminDashboardPage() {
                     onClick={testAdminGateway}
                     className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >
-                    Test Razorpay Connection
+                    Test Connection
                   </button>
                   {paymentsData.platformGatewayConfig?.keyId && (
                     <button
@@ -861,7 +936,7 @@ export default function AdminDashboardPage() {
                         </td>
                         <td className="px-4 py-2.5"><StatusBadge value={cp.verification_status} /></td>
                         <td className="px-4 py-2.5">
-                          {((cp.payment_method === 'razorpay' &&
+                          {((['razorpay', 'cashfree'].includes(cp.payment_method) &&
                             cp.verification_status === 'verified') ||
                             cp.verification_status === 'refund_pending') && (
                             <button
@@ -869,7 +944,7 @@ export default function AdminDashboardPage() {
                               onClick={() => triggerAdminRefund(cp.order_id, cp.order_code)}
                               className="rounded border border-purple-200 bg-purple-50 px-2.5 py-1 text-[11px] font-semibold text-purple-700 hover:bg-purple-100"
                             >
-                              {cp.payment_method === 'razorpay'
+                              {['razorpay', 'cashfree'].includes(cp.payment_method)
                                 ? 'Auto Refund'
                                 : 'Mark Refunded'}
                             </button>
