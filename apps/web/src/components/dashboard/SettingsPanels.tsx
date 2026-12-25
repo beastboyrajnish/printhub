@@ -324,7 +324,7 @@ export function UpiAndProfilePanel({
         method: 'PUT',
         token,
         body: JSON.stringify({
-          provider: gwConfig.provider,
+          provider: 'cashfree',
           environment: gwConfig.environment,
           isEnabled: gwConfig.isEnabled,
           simulatorEnabled: gwConfig.simulatorEnabled,
@@ -333,7 +333,7 @@ export function UpiAndProfilePanel({
         }),
       });
       setGwConfig({
-        provider: saved.provider || gwConfig.provider,
+        provider: saved.provider || 'cashfree',
         environment: saved.environment || gwConfig.environment,
         isEnabled: saved.isEnabled,
         simulatorEnabled: saved.simulatorEnabled,
@@ -344,9 +344,7 @@ export function UpiAndProfilePanel({
         effectiveMode: saved.effectiveStatus?.mode,
         effectiveSource: saved.effectiveStatus?.source,
       });
-      setGwMsg(
-        `Shop ${saved.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} gateway settings saved.`,
-      );
+      setGwMsg('Shop Cashfree gateway settings saved.');
       onSaved();
     } catch (err) {
       setGwErr(err instanceof Error ? err.message : 'Failed to save gateway settings.');
@@ -366,7 +364,7 @@ export function UpiAndProfilePanel({
           method: 'POST',
           token,
           body: JSON.stringify({
-            provider: gwConfig.provider,
+            provider: 'cashfree',
             environment: gwConfig.environment,
             keyId: gwConfig.keyId || undefined,
             keySecret: gwConfig.keySecret || undefined,
@@ -527,7 +525,7 @@ export function UpiAndProfilePanel({
           </div>
         </div>
 
-        {/* Shopkeeper Automatic Gateway Config (Cashfree or Razorpay) */}
+        {/* Shopkeeper Cashfree Automatic Gateway Config */}
         <form
           onSubmit={saveGateway}
           className="space-y-4 border-t border-slate-200 pt-5"
@@ -535,56 +533,15 @@ export function UpiAndProfilePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Automatic Online Payment Gateway (Cashfree / Razorpay)
+                Cashfree Automatic Payment Gateway
               </h3>
               <p className="text-xs text-slate-600">
-                Add your own Cashfree or Razorpay credentials so customer UPI/Card payments settle straight into your account, or leave keys blank to use the platform default.
+                Add your own Cashfree App ID &amp; Secret Key so customer UPI/Card payments settle straight into your account, or leave keys blank to use the platform default.
               </p>
             </div>
             <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-700">
-              {gwConfig.effectiveProvider || gwConfig.provider} • {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
+              Cashfree • {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
             </span>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Payment Gateway Provider
-              </label>
-              <select
-                value={gwConfig.provider}
-                onChange={(e) =>
-                  setGwConfig((g) => ({
-                    ...g,
-                    provider: e.target.value as GatewayProvider,
-                  }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-              >
-                <option value="cashfree">Cashfree Payments (Recommended)</option>
-                <option value="razorpay">Razorpay</option>
-              </select>
-            </div>
-            {gwConfig.provider === 'cashfree' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Cashfree Environment
-                </label>
-                <select
-                  value={gwConfig.environment}
-                  onChange={(e) =>
-                    setGwConfig((g) => ({
-                      ...g,
-                      environment: e.target.value as GatewayEnvironment,
-                    }))
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                >
-                  <option value="sandbox">Sandbox (Test Keys)</option>
-                  <option value="production">Production (Live Keys)</option>
-                </select>
-              </div>
-            )}
           </div>
 
           <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-800">
@@ -597,7 +554,7 @@ export function UpiAndProfilePanel({
                 }
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
               />
-              Accept Online Gateway Payments on Customer QR Page
+              Accept Online Cashfree Payments on Customer QR Page
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -611,16 +568,32 @@ export function UpiAndProfilePanel({
                 }
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
               />
-              Enable Test Simulator (if no keys saved)
+              Enable Test Simulator (if no Cashfree keys saved)
             </label>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                {gwConfig.provider === 'cashfree'
-                  ? 'Shop Cashfree App ID (Optional)'
-                  : 'Shop Razorpay Key ID (Optional)'}
+                Cashfree Environment
+              </label>
+              <select
+                value={gwConfig.environment}
+                onChange={(e) =>
+                  setGwConfig((g) => ({
+                    ...g,
+                    environment: e.target.value as GatewayEnvironment,
+                  }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+              >
+                <option value="sandbox">Sandbox (Test Keys)</option>
+                <option value="production">Production (Live Keys)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Shop Cashfree App ID (Optional)
               </label>
               <input
                 type="text"
@@ -628,19 +601,13 @@ export function UpiAndProfilePanel({
                 onChange={(e) =>
                   setGwConfig((g) => ({ ...g, keyId: e.target.value }))
                 }
-                placeholder={
-                  gwConfig.provider === 'cashfree'
-                    ? 'Enter Cashfree App ID (x-client-id)'
-                    : 'rzp_test_... or rzp_live_...'
-                }
+                placeholder="Enter Cashfree App ID (x-client-id)"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                {gwConfig.provider === 'cashfree'
-                  ? 'Shop Cashfree Secret Key'
-                  : 'Shop Razorpay Key Secret'}{' '}
+                Shop Cashfree Secret Key{' '}
                 {gwConfig.hasKeySecret && (
                   <span className="text-emerald-700">(Saved &amp; Encrypted)</span>
                 )}
@@ -654,9 +621,7 @@ export function UpiAndProfilePanel({
                 placeholder={
                   gwConfig.hasKeySecret
                     ? 'Leave blank to keep existing secret'
-                    : gwConfig.provider === 'cashfree'
-                      ? 'Enter Cashfree Secret Key (x-client-secret)'
-                      : 'Enter Razorpay Key Secret'
+                    : 'Enter Cashfree Secret Key (x-client-secret)'
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
@@ -680,7 +645,7 @@ export function UpiAndProfilePanel({
               disabled={gwBusy}
               className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {gwBusy ? 'Saving...' : 'Save Gateway Settings'}
+              {gwBusy ? 'Saving...' : 'Save Cashfree Settings'}
             </button>
             <button
               type="button"
@@ -1045,9 +1010,9 @@ export function SubscriptionPanel({
             <div>
               <p className="text-xs font-bold text-slate-900">
                 Automatic Online Payment (
-                {details?.gatewayStatus?.provider === 'cashfree'
-                  ? 'Cashfree'
-                  : 'Razorpay'}{' '}
+                {details?.gatewayStatus?.provider === 'razorpay'
+                  ? 'Razorpay'
+                  : 'Cashfree'}{' '}
                 — UPI / Card / Netbanking)
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600">
@@ -1056,7 +1021,7 @@ export function SubscriptionPanel({
                   {details?.gatewayStatus?.mode || 'checking'}
                 </strong>
                 {!details?.gatewayStatus?.available &&
-                  ' — Ask Platform Admin to configure Cashfree / Razorpay keys or enable Test Simulator.'}
+                  ' — Ask Platform Admin to configure Cashfree keys or enable Test Simulator.'}
               </p>
             </div>
             <button
@@ -1067,7 +1032,7 @@ export function SubscriptionPanel({
             >
               {busy
                 ? 'Opening Checkout...'
-                : `Pay ₹199 Now via ${details?.gatewayStatus?.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'}`}
+                : `Pay ₹199 Now via ${details?.gatewayStatus?.provider === 'razorpay' ? 'Razorpay' : 'Cashfree'}`}
             </button>
           </div>
 

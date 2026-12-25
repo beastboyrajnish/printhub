@@ -233,7 +233,7 @@ export default function AdminDashboardPage() {
         method: 'PUT',
         token,
         body: JSON.stringify({
-          provider: gwForm.provider,
+          provider: 'cashfree',
           environment: gwForm.environment,
           isEnabled: gwForm.isEnabled,
           simulatorEnabled: gwForm.simulatorEnabled,
@@ -243,9 +243,7 @@ export default function AdminDashboardPage() {
         }),
       });
       setGwForm((f) => ({ ...f, keySecret: '', webhookSecret: '' }));
-      setGwMsg(
-        `Platform ${gwForm.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} gateway settings saved (secrets AES-256 encrypted).`,
-      );
+      setGwMsg('Platform Cashfree gateway settings saved (secrets AES-256 encrypted).');
       await loadAll(token);
     } catch (err) {
       setGwErr(err instanceof Error ? err.message : 'Failed to save gateway settings.');
@@ -266,7 +264,7 @@ export default function AdminDashboardPage() {
           method: 'POST',
           token,
           body: JSON.stringify({
-            provider: gwForm.provider,
+            provider: 'cashfree',
             environment: gwForm.environment,
             keyId: gwForm.keyId || undefined,
             keySecret: gwForm.keySecret || undefined,
@@ -635,7 +633,7 @@ export default function AdminDashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Automatic Payment Gateway (Cashfree / Razorpay)
+                    Cashfree Automatic Payment Gateway
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-600">
                     Handles Shopkeeper ₹199/mo subscriptions, Customer online orders, signed webhooks, and automatic refunds.
@@ -653,14 +651,13 @@ export default function AdminDashboardPage() {
               </div>
               <div className="mt-3 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
                 <div>
-                  <span className="text-slate-500">Provider / Mode</span>
+                  <span className="text-slate-500">Mode</span>
                   <p className="font-bold uppercase text-slate-900">
-                    {paymentsData.gatewayStatus?.provider || 'cashfree'} •{' '}
                     {paymentsData.gatewayStatus?.mode || 'unconfigured'}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">App ID / Key ID</span>
+                  <span className="text-slate-500">Cashfree App ID</span>
                   <p className="font-mono font-semibold text-slate-900">
                     {paymentsData.gatewayStatus?.keyId || 'Not set'}
                   </p>
@@ -681,48 +678,7 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
               <form onSubmit={saveAdminGateway} className="mt-4 space-y-3 border-t border-slate-200 pt-4">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Platform Payment Gateway
-                    </label>
-                    <select
-                      value={gwForm.provider}
-                      onChange={(e) =>
-                        setGwForm((f) => ({
-                          ...f,
-                          provider: e.target.value as 'razorpay' | 'cashfree',
-                        }))
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                    >
-                      <option value="cashfree">Cashfree Payments (Recommended)</option>
-                      <option value="razorpay">Razorpay</option>
-                    </select>
-                  </div>
-                  {gwForm.provider === 'cashfree' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Cashfree Environment
-                      </label>
-                      <select
-                        value={gwForm.environment}
-                        onChange={(e) =>
-                          setGwForm((f) => ({
-                            ...f,
-                            environment: e.target.value as 'sandbox' | 'production',
-                          }))
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                      >
-                        <option value="sandbox">Sandbox (Test Keys)</option>
-                        <option value="production">Production (Live Keys)</option>
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-800">
+                <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-slate-800">
                   <label className="flex items-center gap-2">
                     <input
                       type="checkbox"
@@ -732,7 +688,7 @@ export default function AdminDashboardPage() {
                       }
                       className="h-4 w-4 rounded border-slate-300 text-blue-600"
                     />
-                    Enable Platform Gateway (Shopkeeper ₹199 Subscriptions &amp; Fallback Orders)
+                    Enable Platform Cashfree Gateway (Shopkeeper ₹199 Subscriptions &amp; Fallback Orders)
                   </label>
                   <label className="flex items-center gap-2">
                     <input
@@ -747,12 +703,28 @@ export default function AdminDashboardPage() {
                   </label>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      {gwForm.provider === 'cashfree'
-                        ? 'Cashfree App ID'
-                        : 'Razorpay Key ID'}
+                      Cashfree Environment
+                    </label>
+                    <select
+                      value={gwForm.environment}
+                      onChange={(e) =>
+                        setGwForm((f) => ({
+                          ...f,
+                          environment: e.target.value as 'sandbox' | 'production',
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                    >
+                      <option value="sandbox">Sandbox (Test Keys)</option>
+                      <option value="production">Production (Live Keys)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Cashfree App ID
                     </label>
                     <input
                       type="text"
@@ -760,19 +732,13 @@ export default function AdminDashboardPage() {
                       onChange={(e) =>
                         setGwForm((f) => ({ ...f, keyId: e.target.value }))
                       }
-                      placeholder={
-                        gwForm.provider === 'cashfree'
-                          ? 'Cashfree x-client-id'
-                          : 'rzp_test_... or rzp_live_...'
-                      }
+                      placeholder="Cashfree x-client-id"
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      {gwForm.provider === 'cashfree'
-                        ? 'Cashfree Secret Key'
-                        : 'Razorpay Key Secret'}{' '}
+                      Cashfree Secret Key{' '}
                       {paymentsData.platformGatewayConfig?.hasKeySecret && (
                         <span className="text-emerald-700">(Saved)</span>
                       )}
@@ -786,9 +752,7 @@ export default function AdminDashboardPage() {
                       placeholder={
                         paymentsData.platformGatewayConfig?.hasKeySecret
                           ? 'Leave blank to keep existing'
-                          : gwForm.provider === 'cashfree'
-                            ? 'Enter Cashfree Secret Key'
-                            : 'Enter Razorpay Key Secret'
+                          : 'Enter Cashfree Secret Key'
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
@@ -806,13 +770,7 @@ export default function AdminDashboardPage() {
                       onChange={(e) =>
                         setGwForm((f) => ({ ...f, webhookSecret: e.target.value }))
                       }
-                      placeholder={
-                        gwForm.provider === 'cashfree'
-                          ? 'Optional (defaults to Secret Key)'
-                          : paymentsData.platformGatewayConfig?.hasWebhookSecret
-                            ? 'Leave blank to keep existing'
-                            : 'Optional Webhook Secret'
-                      }
+                      placeholder="Optional (defaults to Secret Key)"
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
                   </div>
@@ -835,7 +793,7 @@ export default function AdminDashboardPage() {
                     disabled={gwBusy}
                     className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                   >
-                    {gwBusy ? 'Saving...' : 'Save Gateway Settings'}
+                    {gwBusy ? 'Saving...' : 'Save Cashfree Settings'}
                   </button>
                   <button
                     type="button"
@@ -843,7 +801,7 @@ export default function AdminDashboardPage() {
                     onClick={testAdminGateway}
                     className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >
-                    Test Connection
+                    Test Cashfree Connection
                   </button>
                   {paymentsData.platformGatewayConfig?.keyId && (
                     <button

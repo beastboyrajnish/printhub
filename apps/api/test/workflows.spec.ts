@@ -898,14 +898,14 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .send({ gatewayOrderId: subOrder.body.gatewayOrderId })
         .expect(201);
       expect(subSim.body.subscription.status).toBe('active');
-      expect(subSim.body.payments[0].provider_name).toBe('razorpay_simulator');
+      expect(subSim.body.payments[0].provider_name).toBe('cashfree_simulator');
 
       // 6. Admin payments overview exposes gateway status & records
       const adminPay = await request(app.getHttpServer())
         .get('/admin/payments')
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
-      expect(adminPay.body.gatewayStatus.provider).toBe('razorpay');
+      expect(adminPay.body.gatewayStatus.provider).toBe('cashfree');
       expect(adminPay.body.subscriptionPayments.length).toBeGreaterThanOrEqual(1);
 
       // 7. Webhook rejects forged signature
@@ -918,11 +918,12 @@ describe('Print Hub Complete End-to-End Workflows', () => {
 
     it('stores encrypted Admin & Shopkeeper Razorpay configs in DB without exposing secrets and enforces shop toggle', async () => {
       try {
-        // 1. Admin configures platform Razorpay keys
+        // 1. Admin configures platform Razorpay keys explicitly
         const adminPut = await request(app.getHttpServer())
           .put('/admin/payments/gateway')
           .set('Authorization', `Bearer ${adminToken}`)
           .send({
+            provider: 'razorpay',
             isEnabled: true,
             simulatorEnabled: true,
             keyId: 'rzp_test_platform1234',
@@ -983,6 +984,7 @@ describe('Print Hub Complete End-to-End Workflows', () => {
           .put('/shops/me/payment-gateway')
           .set('Authorization', `Bearer ${shop1Token}`)
           .send({
+            provider: 'razorpay',
             isEnabled: true,
             simulatorEnabled: true,
             keyId: 'rzp_test_shop1custom',
@@ -1011,11 +1013,21 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         await request(app.getHttpServer())
           .put('/shops/me/payment-gateway')
           .set('Authorization', `Bearer ${shop1Token}`)
-          .send({ isEnabled: true, simulatorEnabled: true, clearKeys: true });
+          .send({
+            provider: 'cashfree',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
         await request(app.getHttpServer())
           .put('/admin/payments/gateway')
           .set('Authorization', `Bearer ${adminToken}`)
-          .send({ isEnabled: true, simulatorEnabled: true, clearKeys: true });
+          .send({
+            provider: 'cashfree',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
       }
     });
 
@@ -1135,7 +1147,7 @@ describe('Print Hub Complete End-to-End Workflows', () => {
           .put('/shops/me/payment-gateway')
           .set('Authorization', `Bearer ${shop1Token}`)
           .send({
-            provider: 'razorpay',
+            provider: 'cashfree',
             isEnabled: true,
             simulatorEnabled: true,
             clearKeys: true,
@@ -1144,7 +1156,7 @@ describe('Print Hub Complete End-to-End Workflows', () => {
           .put('/admin/payments/gateway')
           .set('Authorization', `Bearer ${adminToken}`)
           .send({
-            provider: 'razorpay',
+            provider: 'cashfree',
             isEnabled: true,
             simulatorEnabled: true,
             clearKeys: true,

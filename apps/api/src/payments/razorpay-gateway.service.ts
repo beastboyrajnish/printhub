@@ -78,7 +78,7 @@ export class RazorpayGatewayService {
   }
 
   private normalizeProvider(val?: string | null): GatewayProvider {
-    return val === 'cashfree' ? 'cashfree' : 'razorpay';
+    return val === 'razorpay' ? 'razorpay' : 'cashfree';
   }
 
   private normalizeEnv(val?: string | null): GatewayEnvironment {
@@ -311,7 +311,7 @@ export class RazorpayGatewayService {
       ? shopProvider
       : platformRow?.provider
         ? platformProvider
-        : 'razorpay';
+        : 'cashfree';
     const activeEnv = shopRow?.environment
       ? shopEnv
       : platformRow?.environment

@@ -28,7 +28,10 @@ interface PublicShop {
 
 async function getPilotShops(): Promise<PublicShop[]> {
   try {
-    const baseUrl = process.env.INTERNAL_API_URL || API_URL;
+    const rawBase = process.env.INTERNAL_API_URL || API_URL;
+    const baseUrl = rawBase.startsWith('http')
+      ? rawBase
+      : process.env.API_PROXY_TARGET || 'https://printhub-api-u122.onrender.com';
     const res = await fetch(`${baseUrl}/shops/public`, { cache: 'no-store' });
     if (!res.ok) return [];
     return res.json();
