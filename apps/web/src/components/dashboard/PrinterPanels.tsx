@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { Monitor, Plus, RefreshCw, KeyRound, Download, Trash2 } from 'lucide-react';
 import { API_URL, apiFetch } from '@/lib/api';
 import { StatusBadge } from '@/components/StatusBadge';
 
 const WINDOWS_AGENT_DOWNLOAD_URL =
-  process.env.NEXT_PUBLIC_WINDOWS_AGENT_URL ||
-  'https://github.com/beastboyrajnish/printhub/releases/latest/download/PrintHubLocalAgent-win-x64.zip';
+  process.env.NEXT_PUBLIC_WINDOWS_AGENT_URL || '/api/download/windows-agent';
 
 export function PrinterManagementPanel({
   token,
@@ -95,12 +95,17 @@ export function PrinterManagementPanel({
           <div className="flex flex-wrap items-center gap-2">
             <a
               href={WINDOWS_AGENT_DOWNLOAD_URL}
-              target="_blank"
-              rel="noreferrer"
+              download="PrintHubLocalAgent-win-x64.zip"
               className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
             >
               <Download className="h-3.5 w-3.5" /> Download Windows Agent (.zip)
             </a>
+            <Link
+              href="/download"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Setup Guide
+            </Link>
             <button
               onClick={generatePairingCode}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
@@ -119,7 +124,13 @@ export function PrinterManagementPanel({
               {pairingInfo.pairingCode}
             </p>
             <p className="mt-1 text-xs text-blue-800">
-              Backend API URL: <span className="font-mono font-semibold">{API_URL}</span> • Expires at {new Date(pairingInfo.expiresAt).toLocaleTimeString()}.
+              Backend API URL:{' '}
+              <span className="font-mono font-semibold">
+                {API_URL.startsWith('http')
+                  ? API_URL
+                  : 'https://printhub-api-u122.onrender.com'}
+              </span>{' '}
+              • Expires at {new Date(pairingInfo.expiresAt).toLocaleTimeString()}.
             </p>
           </div>
         )}
