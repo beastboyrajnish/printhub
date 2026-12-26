@@ -19,6 +19,7 @@ public sealed class MainStatusForm : Form
     private readonly ListBox _logsBox;
     private readonly Button _pauseBtn;
     private readonly Button _hideBtn;
+    private readonly Button _changeShopBtn;
     private readonly CheckBox _autoStartBox;
 
     private bool _allowExit;
@@ -30,10 +31,12 @@ public sealed class MainStatusForm : Form
         _config = config;
         _startInBackground = startInBackground;
 
+        SuspendLayout();
         Text = $"Print Hub — {config.ShopName ?? config.DeviceName}";
+        AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 440);
-        MinimumSize = new Size(500, 400);
+        ClientSize = new Size(680, 520);
+        MinimumSize = new Size(600, 460);
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = !startInBackground;
         BackColor = Color.FromArgb(248, 250, 252);
@@ -47,13 +50,14 @@ public sealed class MainStatusForm : Form
             orderId => _api.AcceptPendingOrderAsync(orderId, _cts.Token),
             orderId => _api.RejectPendingOrderAsync(orderId, _cts.Token));
 
-        // Top Header Card
+        // Top Header Card (AutoSize so buttons and labels never crop at 125%–200% Windows DPI)
         var headerPanel = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 76,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.White,
-            Padding = new Padding(18, 12, 18, 12)
+            Padding = new Padding(18, 14, 18, 14)
         };
         headerPanel.Paint += (_, e) =>
         {
@@ -63,58 +67,74 @@ public sealed class MainStatusForm : Form
 
         var headerLayout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
-            RowCount = 1
+            RowCount = 1,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
         };
         headerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         headerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        headerLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var titleStack = new FlowLayoutPanel
+        var titleStack = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            Padding = new Padding(0, 2, 0, 0)
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = new Padding(0, 0, 12, 0),
+            Padding = new Padding(0)
         };
+        titleStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
         _shopTitleLabel = new Label
         {
             Text = config.ShopName ?? config.DeviceName,
-            Font = new Font("Segoe UI", 11.5F, FontStyle.Bold),
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
             ForeColor = Color.FromArgb(15, 23, 42),
-            AutoSize = true
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 3)
         };
         _connectionLabel = new Label
         {
             Text = "● Connecting to Print Hub...",
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
             ForeColor = Color.FromArgb(217, 119, 6),
-            AutoSize = true
+            AutoSize = true,
+            Margin = new Padding(0)
         };
-        titleStack.Controls.Add(_shopTitleLabel);
-        titleStack.Controls.Add(_connectionLabel);
+        titleStack.Controls.Add(_shopTitleLabel, 0, 0);
+        titleStack.Controls.Add(_connectionLabel, 0, 1);
 
         var buttonStrip = new FlowLayoutPanel
         {
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            Anchor = AnchorStyles.Right,
-            Margin = new Padding(0, 8, 0, 0)
+            Anchor = AnchorStyles.Right | AnchorStyles.Top,
+            Margin = new Padding(0, 2, 0, 0)
         };
 
         _pauseBtn = new Button
         {
             Text = "Pause Printing",
             AutoSize = true,
-            MinimumSize = new Size(118, 34),
-            Padding = new Padding(10, 0, 10, 0),
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(132, 38),
+            Padding = new Padding(14, 7, 14, 7),
             BackColor = Color.FromArgb(254, 243, 199),
             ForeColor = Color.FromArgb(146, 64, 14),
             FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
             Cursor = Cursors.Hand,
-            Margin = new Padding(0, 0, 8, 0)
+            Margin = new Padding(0, 0, 10, 0)
         };
         _pauseBtn.FlatAppearance.BorderColor = Color.FromArgb(252, 211, 77);
         _pauseBtn.Click += (_, _) => TogglePause();
@@ -123,13 +143,15 @@ public sealed class MainStatusForm : Form
         {
             Text = "Hide to Tray",
             AutoSize = true,
-            MinimumSize = new Size(106, 34),
-            Padding = new Padding(10, 0, 10, 0),
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(118, 38),
+            Padding = new Padding(14, 7, 14, 7),
             BackColor = Color.FromArgb(241, 245, 249),
             ForeColor = Color.FromArgb(30, 41, 59),
             FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0)
         };
         _hideBtn.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
         _hideBtn.Click += (_, _) => HideToTray();
@@ -144,15 +166,15 @@ public sealed class MainStatusForm : Form
         var bodyGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(18, 14, 18, 10),
+            Padding = new Padding(18, 14, 18, 12),
             ColumnCount = 1,
             RowCount = 4
         };
         bodyGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bodyGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        bodyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        bodyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
         bodyGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        bodyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        bodyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
 
         var lblPrinters = new Label
         {
@@ -167,6 +189,7 @@ public sealed class MainStatusForm : Form
             Dock = DockStyle.Fill,
             BorderStyle = BorderStyle.FixedSingle,
             IntegralHeight = false,
+            HorizontalScrollbar = true,
             Font = new Font("Segoe UI", 9.5F),
             Margin = new Padding(0, 0, 0, 12)
         };
@@ -184,6 +207,7 @@ public sealed class MainStatusForm : Form
             Dock = DockStyle.Fill,
             BorderStyle = BorderStyle.FixedSingle,
             IntegralHeight = false,
+            HorizontalScrollbar = true,
             Font = new Font("Segoe UI", 9F),
             ForeColor = Color.FromArgb(71, 85, 105)
         };
@@ -193,13 +217,14 @@ public sealed class MainStatusForm : Form
         bodyGrid.Controls.Add(lblLogs, 0, 2);
         bodyGrid.Controls.Add(_logsBox, 0, 3);
 
-        // Footer Bar
+        // Footer Bar (AutoSize + real Change Shop button so nothing clips)
         var footerPanel = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 46,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.White,
-            Padding = new Padding(18, 8, 18, 8)
+            Padding = new Padding(18, 10, 18, 10)
         };
         footerPanel.Paint += (_, e) =>
         {
@@ -209,19 +234,25 @@ public sealed class MainStatusForm : Form
 
         var footerLayout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
-            RowCount = 1
+            RowCount = 1,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
         };
         footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footerLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _autoStartBox = new CheckBox
         {
             Text = "Run automatically in background on Windows startup",
             Checked = config.AutoStartWithWindows,
             AutoSize = true,
-            Anchor = AnchorStyles.Left
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 6, 12, 6)
         };
         _autoStartBox.CheckedChanged += (_, _) =>
         {
@@ -229,23 +260,33 @@ public sealed class MainStatusForm : Form
             ConfigStorage.Save(_config);
         };
 
-        var resetLink = new LinkLabel
+        _changeShopBtn = new Button
         {
             Text = "Change Shop",
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(112, 32),
+            Padding = new Padding(12, 5, 12, 5),
+            BackColor = Color.FromArgb(239, 246, 255),
+            ForeColor = Color.FromArgb(29, 78, 216),
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Cursor = Cursors.Hand,
             Anchor = AnchorStyles.Right,
-            LinkColor = Color.FromArgb(37, 99, 235),
-            Padding = new Padding(0, 4, 0, 0)
+            Margin = new Padding(0)
         };
-        resetLink.Click += (_, _) => ChangeShop();
+        _changeShopBtn.FlatAppearance.BorderColor = Color.FromArgb(191, 219, 254);
+        _changeShopBtn.Click += (_, _) => ChangeShop();
 
         footerLayout.Controls.Add(_autoStartBox, 0, 0);
-        footerLayout.Controls.Add(resetLink, 1, 0);
+        footerLayout.Controls.Add(_changeShopBtn, 1, 0);
         footerPanel.Controls.Add(footerLayout);
 
         Controls.Add(bodyGrid);
         Controls.Add(footerPanel);
         Controls.Add(headerPanel);
+        ResumeLayout(false);
+        PerformLayout();
 
         // Windows System Tray Icon (keeps agent running 24/7 in background)
         var trayMenu = new ContextMenuStrip();
