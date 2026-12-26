@@ -37,6 +37,7 @@ import { BrandLogo } from '@/components/BrandLogo';
 import { PdfPreviewCanvas } from '@/components/PdfPreviewCanvas';
 import { ImageCropEditor } from '@/components/ImageCropEditor';
 import { CardSheetPreviewCanvas } from '@/components/CardSheetPreviewCanvas';
+import { UpiAppButtons } from '@/components/UpiAppButtons';
 
 interface PublicShopDetail {
   id: string;
@@ -50,6 +51,7 @@ interface PublicShopDetail {
   logoUrl: string | null;
   upiId: string | null;
   hasUpiQr: boolean;
+  hasStaticUpiQr?: boolean;
   upiQrUrl: string | null;
   isVerified: boolean;
   cashPolicy: 'before_printing' | 'at_pickup';
@@ -133,7 +135,8 @@ export default function ShopQrPage({
   const [duplex, setDuplex] = useState<DuplexMode>('single');
   const [customerLabel, setCustomerLabel] = useState('');
   const [customerNote, setCustomerNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash' | 'razorpay' | 'cashfree'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash' | 'razorpay' | 'cashfree' | 'phonepe'>('cash');
+  const [useAmountLockedQr, setUseAmountLockedQr] = useState(false);
 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -148,7 +151,13 @@ export default function ShopQrPage({
         if (active) {
           setShop(data);
           if (data.gateway?.available) {
-            setPaymentMethod(data.gateway.provider === 'cashfree' ? 'cashfree' : 'razorpay');
+            setPaymentMethod(
+              data.gateway.provider === 'cashfree'
+                ? 'cashfree'
+                : data.gateway.provider === 'phonepe'
+                  ? 'phonepe'
+                  : 'razorpay',
+            );
           } else if (data.hasUpiQr || data.upiId) {
             setPaymentMethod('upi');
           } else {
@@ -1208,11 +1217,17 @@ export default function ShopQrPage({
                     disabled={!shop.gateway?.available}
                     onClick={() =>
                       setPaymentMethod(
-                        shop.gateway?.provider === 'cashfree' ? 'cashfree' : 'razorpay',
+                        shop.gateway?.provider === 'cashfree'
+                          ? 'cashfree'
+                          : shop.gateway?.provider === 'phonepe'
+                            ? 'phonepe'
+                            : 'razorpay',
                       )
                     }
                     className={`flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center text-xs font-semibold transition ${
-                      paymentMethod === 'razorpay' || paymentMethod === 'cashfree'
+                      paymentMethod === 'razorpay' ||
+                      paymentMethod === 'cashfree' ||
+                      paymentMethod === 'phonepe'
                         ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
                         : 'border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40'
                     }`}
@@ -1221,11 +1236,13 @@ export default function ShopQrPage({
                     <span>Pay Online</span>
                     <span className="text-[10px] font-normal text-slate-500">
                       {shop.gateway?.mode === 'simulator'
-                        ? `${shop.gateway?.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Sim`
+                        ? `${shop.gateway?.provider === 'cashfree' ? 'Cashfree' : shop.gateway?.provider === 'phonepe' ? 'PhonePe' : 'Razorpay'} Sim`
                         : shop.gateway?.available
                           ? shop.gateway?.provider === 'cashfree'
                             ? 'Cashfree UPI/Card'
-                            : 'UPI / Card'
+                            : shop.gateway?.provider === 'phonepe'
+                              ? 'PhonePe / GPay / UPI'
+                              : 'UPI / Card'
                           : 'Off'}
                     </span>
                   </button>
@@ -1262,18 +1279,74 @@ export default function ShopQrPage({
                   </button>
                 </div>
 
-                {paymentMethod === 'razorpay' || paymentMethod === 'cashfree' ? (
+                {paymentMethod === 'razorpay' ||
+                paymentMethod === 'cashfree' ||
+                paymentMethod === 'phonepe' ? (
                   <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
                     Automatic verification via{' '}
-                    {shop.gateway?.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'}{' '}
-                    (UPI, GPay, PhonePe, Cards) for{' '}
+                    {shop.gateway?.provider === 'cashfree'
+                      ? 'Cashfree'
+                      : shop.gateway?.provider === 'phonepe'
+                        ? 'PhonePe PG'
+                        : 'Razorpay'}{' '}
+                    (GPay, PhonePe, Paytm, UPI, Cards) for{' '}
                     <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> — auto-refunded if rejected.
                   </p>
                 ) : paymentMethod === 'upi' ? (
-                  <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
-                    After submitting, you&apos;ll see the shop&apos;s UPI QR code to
-                    pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong>.
-                  </p>
+                  <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-blue-900">
+                        Scan QR or Pay via GPay / PhonePe / Paytm
+                      </span>
+                      <span className="rounded-full bg-blue-600 px-2.5 py-0.5 text-xs font-extrabold text-white">
+                        ₹{priceSummary ? priceSummary.totalAmount.toFixed(2) : '0.00'}
+                      </span>
+                    </div>
+
+                    {shop.upiQrUrl && (
+                      <div className="mt-3 flex flex-col items-center gap-2.5 rounded-xl border border-blue-100 bg-white p-3">
+                        <img
+                          src={
+                            shop.upiId && (!shop.hasStaticUpiQr || useAmountLockedQr) && priceSummary
+                              ? `${shop.upiQrUrl}?exact=1&amount=${priceSummary.totalAmount.toFixed(2)}`
+                              : shop.upiQrUrl
+                          }
+                          alt={`${shop.name} UPI QR`}
+                          className="h-44 w-44 rounded-lg border border-slate-200 bg-white p-1.5 object-contain"
+                        />
+                        {shop.upiId && (
+                          <p className="text-[11px] font-medium text-slate-700">
+                            UPI ID: <strong className="select-all text-slate-900">{shop.upiId}</strong>
+                          </p>
+                        )}
+                        {shop.upiId && shop.hasStaticUpiQr && (
+                          <button
+                            type="button"
+                            onClick={() => setUseAmountLockedQr((v) => !v)}
+                            className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100"
+                          >
+                            {useAmountLockedQr
+                              ? 'Show Shop Uploaded QR'
+                              : `Use Exact ₹${priceSummary?.totalAmount.toFixed(2) || '0.00'} QR`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {shop.upiId && priceSummary && priceSummary.totalAmount > 0 && (
+                      <div className="mt-3">
+                        <UpiAppButtons
+                          upiId={shop.upiId}
+                          shopName={shop.name}
+                          amount={priceSummary.totalAmount}
+                        />
+                      </div>
+                    )}
+
+                    <p className="mt-2.5 text-[11px] text-blue-900">
+                      Pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> via GPay, PhonePe, Paytm, or QR, then submit your order and click <strong>I Have Paid</strong> so the shopkeeper verifies payment and queues your print.
+                    </p>
+                  </div>
                 ) : (
                   <p className="mt-2.5 rounded-lg bg-slate-100 p-2.5 text-xs text-slate-700">
                     Shop cash rule:{' '}

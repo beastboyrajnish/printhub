@@ -39,7 +39,7 @@ export interface CreateOrderPayload {
   cropData?: CropRectNormalized;
   pageOrder?: number[];
   aadhaarOptions?: AadhaarLayoutOptions;
-  paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree';
+  paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree' | 'phonepe';
 }
 
 @Injectable()
@@ -98,11 +98,15 @@ export class OrdersService {
     }
 
     const isOnlineGateway = (method: string) =>
-      method === 'razorpay' || method === 'cashfree';
+      method === 'razorpay' || method === 'cashfree' || method === 'phonepe';
 
-    if (!['upi', 'cash', 'razorpay', 'cashfree'].includes(payload.paymentMethod)) {
+    if (
+      !['upi', 'cash', 'razorpay', 'cashfree', 'phonepe'].includes(
+        payload.paymentMethod,
+      )
+    ) {
       throw new BadRequestException(
-        'Payment method must be UPI, Cash, Cashfree, or Razorpay.',
+        'Payment method must be UPI, Cash, Cashfree, PhonePe, or Razorpay.',
       );
     }
     if (
@@ -284,15 +288,19 @@ export class OrdersService {
     const sessionTokenHash = this.crypto.hashToken(rawSessionToken);
     const orderCode = this.crypto.generateOrderCode();
 
-    // Never auto-accept or enqueue an unpaid online gateway order before payment verification
+    // Never auto-accept or enqueue an unverified online gateway or UPI QR order before payment verification
+    const requiresPrePrintVerification =
+      isOnlineGateway(payload.paymentMethod) || payload.paymentMethod === 'upi';
     const isAutoEligible =
-      shop.acceptance_mode === 'auto' && !isOnlineGateway(payload.paymentMethod);
+      shop.acceptance_mode === 'auto' && !requiresPrePrintVerification;
 
     const initialStatus = isOnlineGateway(payload.paymentMethod)
       ? 'payment_pending'
-      : isAutoEligible
-        ? 'accepted'
-        : 'pending';
+      : payload.paymentMethod === 'upi'
+        ? 'awaiting_payment_verification'
+        : isAutoEligible
+          ? 'accepted'
+          : 'pending';
 
     const deleteAfter = new Date(
       Date.now() + this.env.abandonedOrderRetentionHours * 3600_000,
@@ -454,11 +462,13 @@ export class OrdersService {
             payload.paymentMethod === 'cash' ? shop.cash_policy : null,
             payload.paymentMethod === 'cashfree'
               ? 'cashfree'
-              : payload.paymentMethod === 'razorpay'
-                ? 'razorpay'
-                : payload.paymentMethod === 'upi'
-                  ? 'static_upi_qr'
-                  : 'shop_cash',
+              : payload.paymentMethod === 'phonepe'
+                ? 'phonepe'
+                : payload.paymentMethod === 'razorpay'
+                  ? 'razorpay'
+                  : payload.paymentMethod === 'upi'
+                    ? 'static_upi_qr'
+                    : 'shop_cash',
           ],
         );
 
@@ -606,9 +616,11 @@ export class OrdersService {
         contactPhone: order.shop_phone,
         brandColor: order.shop_brand_color,
         upiId: order.upi_id,
-        upiQrUrl: order.upi_qr_storage_key
-          ? `${this.env.apiPublicUrl}/shops/public/${order.shop_slug}/upi-qr`
-          : null,
+        hasStaticUpiQr: Boolean(order.upi_qr_storage_key),
+        upiQrUrl:
+          order.upi_qr_storage_key || order.upi_id
+            ? `${this.env.apiPublicUrl}/shops/public/${order.shop_slug}/upi-qr`
+            : null,
         cashPolicy: order.cash_policy,
       },
       payment: {
@@ -840,11 +852,13 @@ export class OrdersService {
       throw new BadRequestException(`Cannot accept order in status "${order.status}".`);
     }
     if (
-      ['razorpay', 'cashfree'].includes(order.payment_method) &&
+      ['razorpay', 'cashfree', 'phonepe', 'upi'].includes(order.payment_method) &&
       order.payment_status !== 'verified'
     ) {
       throw new BadRequestException(
-        'Cannot accept or print an online gateway order before payment is verified.',
+        order.payment_method === 'upi'
+          ? 'Cannot print a UPI order before payment is verified. Verify UPI payment first.'
+          : 'Cannot accept or print an online gateway order before payment is verified.',
       );
     }
 
@@ -906,7 +920,7 @@ export class OrdersService {
     const order = res.rows[0];
 
     const autoGatewayRefund =
-      ['razorpay', 'cashfree'].includes(order.payment_method) &&
+      ['razorpay', 'cashfree', 'phonepe'].includes(order.payment_method) &&
       order.payment_status === 'verified';
     const needsManualRefund =
       order.payment_method === 'upi' &&

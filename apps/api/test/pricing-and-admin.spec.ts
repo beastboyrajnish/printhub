@@ -154,12 +154,12 @@ describe('Pricing Engine, Printer Capability Matching, Auto-Accept Gate & Admin 
           paperSize: 'Legal',
           colorMode: 'color',
           duplex: 'single',
-          paymentMethod: 'upi',
+          paymentMethod: 'cash',
         }),
       )
       .expect(201);
 
-    // Auto-accept queues immediately without payment verification gate
+    // Auto-accept cash order queues immediately without payment verification gate
     expect(ord.body.status).toBe('queued');
 
     // Queue job should exist with printer_id = null because no online printer supports Legal + color

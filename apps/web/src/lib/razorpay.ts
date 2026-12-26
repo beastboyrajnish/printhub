@@ -1,4 +1,4 @@
-export type GatewayProvider = 'razorpay' | 'cashfree';
+export type GatewayProvider = 'razorpay' | 'cashfree' | 'phonepe';
 export type GatewayEnvironment = 'sandbox' | 'production';
 
 export interface GatewayStatus {

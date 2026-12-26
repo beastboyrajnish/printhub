@@ -124,10 +124,12 @@ export class ShopsService {
         ? `${this.env.apiPublicUrl}/shops/public/${shop.slug}/logo`
         : null,
       upiId: shop.upi_id,
-      hasUpiQr: Boolean(shop.upi_qr_storage_key),
-      upiQrUrl: shop.upi_qr_storage_key
-        ? `${this.env.apiPublicUrl}/shops/public/${shop.slug}/upi-qr`
-        : null,
+      hasUpiQr: Boolean(shop.upi_qr_storage_key || shop.upi_id),
+      hasStaticUpiQr: Boolean(shop.upi_qr_storage_key),
+      upiQrUrl:
+        shop.upi_qr_storage_key || shop.upi_id
+          ? `${this.env.apiPublicUrl}/shops/public/${shop.slug}/upi-qr`
+          : null,
       isVerified: shop.is_verified,
       acceptanceMode: shop.acceptance_mode,
       cashPolicy: shop.cash_policy,
@@ -188,6 +190,61 @@ export class ShopsService {
       throw new NotFoundException('Shop asset not found.');
     }
     return this.storage.getPublicAssetObject(res.rows[0][col]!);
+  }
+
+  async getShopUpiQrAsset(
+    slug: string,
+    opts?: { amount?: string; note?: string; exact?: boolean },
+  ): Promise<{ buffer: Buffer; mimeType: string }> {
+    const res = await this.db.query<{
+      name: string;
+      upi_id: string | null;
+      upi_qr_storage_key: string | null;
+    }>(
+      `SELECT name, upi_id, upi_qr_storage_key FROM shops WHERE slug = $1`,
+      [slug],
+    );
+    if (res.rowCount === 0) {
+      throw new NotFoundException('Shop not found.');
+    }
+    const shop = res.rows[0];
+    const cleanUpiId = shop.upi_id?.trim() || '';
+    const parsedAmount = opts?.amount ? Number(opts.amount) : 0;
+    const shouldGenerateExact =
+      Boolean(cleanUpiId) &&
+      (!shop.upi_qr_storage_key || Boolean(opts?.exact));
+
+    if (shouldGenerateExact) {
+      const params = new URLSearchParams({
+        pa: cleanUpiId,
+        pn: shop.name.slice(0, 60),
+        cu: 'INR',
+      });
+      if (Number.isFinite(parsedAmount) && parsedAmount > 0) {
+        params.set('am', parsedAmount.toFixed(2));
+      }
+      if (opts?.note?.trim()) {
+        params.set('tn', opts.note.trim().slice(0, 50));
+      }
+      const upiUri = `upi://pay?${params.toString()}`;
+      const buffer = await QRCode.toBuffer(upiUri, {
+        width: 380,
+        margin: 2,
+        color: { dark: '#0F172A', light: '#FFFFFF' },
+      });
+      return { buffer, mimeType: 'image/png' };
+    }
+
+    if (!shop.upi_qr_storage_key) {
+      throw new NotFoundException('Shop UPI QR not configured.');
+    }
+    const buffer = await this.storage.getPublicAssetObject(
+      shop.upi_qr_storage_key,
+    );
+    const mimeType = shop.upi_qr_storage_key.toLowerCase().endsWith('.jpg')
+      ? 'image/jpeg'
+      : 'image/png';
+    return { buffer, mimeType };
   }
 
   async getShopDashboardState(shopId: string) {

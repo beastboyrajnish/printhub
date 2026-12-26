@@ -63,6 +63,10 @@ export class RazorpayGatewayService {
   private readonly logger = new Logger(RazorpayGatewayService.name);
   private readonly env = getEnvConfig();
   private readonly simulatorSecret: string;
+  private readonly phonepeTokenCache = new Map<
+    string,
+    { token: string; expiresAtMs: number }
+  >();
 
   constructor(
     private readonly cryptoService: CryptoService,
@@ -78,7 +82,9 @@ export class RazorpayGatewayService {
   }
 
   private normalizeProvider(val?: string | null): GatewayProvider {
-    return val === 'razorpay' ? 'razorpay' : 'cashfree';
+    if (val === 'razorpay') return 'razorpay';
+    if (val === 'phonepe') return 'phonepe';
+    return 'cashfree';
   }
 
   private normalizeEnv(val?: string | null): GatewayEnvironment {
@@ -91,12 +97,76 @@ export class RazorpayGatewayService {
       : 'https://sandbox.cashfree.com/pg';
   }
 
+  private getPhonePeAuthUrl(environment: GatewayEnvironment): string {
+    return environment === 'production'
+      ? 'https://api.phonepe.com/apis/identity-manager/v1/oauth/token'
+      : 'https://api-preprod.phonepe.com/apis/pg-sandbox/v1/oauth/token';
+  }
+
+  private getPhonePeBaseUrl(environment: GatewayEnvironment): string {
+    return environment === 'production'
+      ? 'https://api.phonepe.com/apis/pg'
+      : 'https://api-preprod.phonepe.com/apis/pg-sandbox';
+  }
+
+  private async getPhonePeAccessToken(
+    environment: GatewayEnvironment,
+    clientId: string,
+    clientSecret: string,
+  ): Promise<string> {
+    const cacheKey = `${environment}:${clientId}`;
+    const cached = this.phonepeTokenCache.get(cacheKey);
+    if (cached && cached.expiresAtMs > Date.now() + 60_000) {
+      return cached.token;
+    }
+
+    const form = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      client_version: this.env.phonepeClientVersion || '1',
+      grant_type: 'client_credentials',
+    });
+
+    const res = await fetch(this.getPhonePeAuthUrl(environment), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    });
+
+    const body = (await res.json().catch(() => ({}))) as {
+      access_token?: string;
+      expires_at?: number;
+      expires_in?: number;
+      message?: string;
+      error?: string;
+    };
+
+    if (!res.ok || !body.access_token) {
+      throw new BadRequestException(
+        body.message ||
+          body.error ||
+          `PhonePe rejected Client ID / Client Secret (HTTP ${res.status}).`,
+      );
+    }
+
+    const expiresAtMs = body.expires_at
+      ? body.expires_at * 1000
+      : Date.now() + Number(body.expires_in || 900) * 1000;
+    this.phonepeTokenCache.set(cacheKey, {
+      token: body.access_token,
+      expiresAtMs,
+    });
+    return body.access_token;
+  }
+
   private getModeForCreds(
     provider: GatewayProvider,
     environment: GatewayEnvironment,
     keyId: string,
   ): RazorpayGatewayMode {
-    if (provider === 'cashfree') {
+    if (provider === 'cashfree' || provider === 'phonepe') {
       return environment === 'production' ? 'live' : 'test_key';
     }
     return keyId.startsWith('rzp_test_') ? 'test_key' : 'live';
@@ -283,6 +353,27 @@ export class RazorpayGatewayService {
       };
     }
 
+    if (this.env.phonepeClientId && this.env.phonepeClientSecret) {
+      return {
+        status: {
+          provider: 'phonepe',
+          environment: this.env.phonepeEnvironment,
+          configured: true,
+          available: true,
+          isEnabled: true,
+          mode: this.env.phonepeEnvironment === 'production' ? 'live' : 'test_key',
+          source: 'env',
+          keyId: this.env.phonepeClientId,
+          webhookConfigured: Boolean(this.env.phonepeWebhookSecret),
+          simulatorEnabled: false,
+          supportsAutomaticVerification: true,
+          supportsAutomaticRefund: true,
+        },
+        keySecret: this.env.phonepeClientSecret,
+        webhookSecret: this.env.phonepeWebhookSecret,
+      };
+    }
+
     if (this.env.razorpayKeyId && this.env.razorpayKeySecret) {
       return {
         status: {
@@ -435,6 +526,11 @@ export class RazorpayGatewayService {
             'Cashfree App ID looks too short. Copy the App ID from Cashfree Dashboard -> Developers -> API Keys.',
           );
         }
+        if (nextProvider === 'phonepe' && cleanId.length < 4) {
+          throw new BadRequestException(
+            'PhonePe Client ID looks too short. Copy Client ID from PhonePe Business Developer Settings.',
+          );
+        }
         nextKeyId = cleanId;
       }
 
@@ -550,8 +646,22 @@ export class RazorpayGatewayService {
       throw new BadRequestException(
         provider === 'cashfree'
           ? 'Enter both Cashfree App ID and Secret Key to test live connection.'
-          : 'Enter both Razorpay Key ID and Key Secret to test live connection.',
+          : provider === 'phonepe'
+            ? 'Enter both PhonePe Client ID and Client Secret to test live connection.'
+            : 'Enter both Razorpay Key ID and Key Secret to test live connection.',
       );
+    }
+
+    if (provider === 'phonepe') {
+      await this.getPhonePeAccessToken(environment, keyId, keySecret);
+      const mode: RazorpayGatewayMode =
+        environment === 'production' ? 'live' : 'test_key';
+      return {
+        ok: true,
+        provider: 'phonepe',
+        mode,
+        message: `Connected cleanly to PhonePe PG (${environment === 'production' ? 'Production Live' : 'Sandbox Test'}).`,
+      };
     }
 
     if (provider === 'cashfree') {
@@ -631,6 +741,7 @@ export class RazorpayGatewayService {
     environment: GatewayEnvironment;
     gatewayOrderId: string;
     paymentSessionId?: string;
+    redirectUrl?: string;
     amountPaise: number;
     currency: 'INR';
     keyId: string | null;
@@ -663,6 +774,19 @@ export class RazorpayGatewayService {
           source: status.source,
         };
       }
+      if (status.provider === 'phonepe') {
+        return {
+          provider: 'phonepe',
+          environment: status.environment,
+          gatewayOrderId: `pp_ord_sim_${hex}`,
+          amountPaise,
+          currency: 'INR',
+          keyId: 'pp_test_simulator',
+          isSimulated: true,
+          mode: 'simulator',
+          source: status.source,
+        };
+      }
       return {
         provider: 'razorpay',
         environment: status.environment,
@@ -672,6 +796,79 @@ export class RazorpayGatewayService {
         keyId: 'rzp_test_simulator',
         isSimulated: true,
         mode: 'simulator',
+        source: status.source,
+      };
+    }
+
+    if (status.provider === 'phonepe') {
+      const accessToken = await this.getPhonePeAccessToken(
+        status.environment,
+        status.keyId,
+        keySecret,
+      );
+      const safeReceipt = params.receipt.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24);
+      const merchantOrderId = `pp_${safeReceipt}_${Date.now().toString(36)}`.slice(0, 48);
+
+      let redirectUrl = params.returnUrl || `${this.env.appPublicUrl.replace(/\/+$/, '')}`;
+      try {
+        const parsed = new URL(redirectUrl);
+        parsed.searchParams.set('pp_order_id', merchantOrderId);
+        redirectUrl = parsed.toString();
+      } catch {
+        // leave redirectUrl as-is if non-standard
+      }
+
+      const res = await fetch(
+        `${this.getPhonePeBaseUrl(status.environment)}/checkout/v2/pay`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `O-Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            merchantOrderId,
+            amount: amountPaise,
+            expireAfter: 1200,
+            paymentFlow: {
+              type: 'PG_CHECKOUT',
+              message: `Print Hub Order ${params.receipt}`.slice(0, 100),
+              merchantUrls: { redirectUrl },
+            },
+            metaInfo: {
+              udf1: params.notes?.kind || 'customer_order',
+              udf2: params.notes?.shopId || params.shopId || '',
+              udf3: params.notes?.orderId || params.receipt,
+            },
+          }),
+        },
+      );
+
+      const body = (await res.json().catch(() => ({}))) as {
+        orderId?: string;
+        redirectUrl?: string;
+        state?: string;
+        message?: string;
+      };
+      if (!res.ok || !body.redirectUrl) {
+        this.logger.error(
+          `PhonePe createOrder failed (${res.status}): ${JSON.stringify(body)}`,
+        );
+        throw new ServiceUnavailableException(
+          body.message || 'Failed to initiate PhonePe checkout order.',
+        );
+      }
+
+      return {
+        provider: 'phonepe',
+        environment: status.environment,
+        gatewayOrderId: merchantOrderId,
+        redirectUrl: body.redirectUrl,
+        amountPaise,
+        currency: 'INR',
+        keyId: status.keyId,
+        isSimulated: false,
+        mode: status.mode,
         source: status.source,
       };
     }
@@ -809,13 +1006,16 @@ export class RazorpayGatewayService {
 
     const isSimOrder =
       params.gatewayOrderId.startsWith('order_sim_') ||
-      params.gatewayOrderId.startsWith('cf_ord_sim_');
+      params.gatewayOrderId.startsWith('cf_ord_sim_') ||
+      params.gatewayOrderId.startsWith('pp_ord_sim_');
     const resolved = await this.resolveCredentials(params.shopId);
 
     if (isSimOrder) {
       const provider: GatewayProvider = params.gatewayOrderId.startsWith('cf_ord_sim_')
         ? 'cashfree'
-        : 'razorpay';
+        : params.gatewayOrderId.startsWith('pp_ord_sim_')
+          ? 'phonepe'
+          : 'razorpay';
       if (!resolved.status.available && !this.env.razorpaySimulatedCheckout) {
         return { ok: false, provider, gatewayPaymentId: '', isSimulated: true };
       }
@@ -834,6 +1034,63 @@ export class RazorpayGatewayService {
         provider,
         gatewayPaymentId: params.gatewayPaymentId,
         isSimulated: true,
+      };
+    }
+
+    const usePhonePe =
+      resolved.status.provider === 'phonepe' ||
+      params.gatewayOrderId.startsWith('pp_');
+
+    if (usePhonePe) {
+      if (!resolved.status.keyId || !resolved.keySecret) {
+        return { ok: false, provider: 'phonepe', gatewayPaymentId: '', isSimulated: false };
+      }
+      const accessToken = await this.getPhonePeAccessToken(
+        resolved.status.environment,
+        resolved.status.keyId,
+        resolved.keySecret,
+      );
+      const url = `${this.getPhonePeBaseUrl(resolved.status.environment)}/checkout/v2/order/${encodeURIComponent(params.gatewayOrderId)}/status?details=false`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `O-Bearer ${accessToken}`,
+        },
+      });
+      if (!res.ok) {
+        return { ok: false, provider: 'phonepe', gatewayPaymentId: '', isSimulated: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        orderId?: string;
+        state?: string;
+        amount?: number;
+        paymentDetails?: Array<{
+          transactionId?: string;
+          state?: string;
+          amount?: number;
+        }>;
+      };
+      const expectedPaise =
+        params.expectedAmountInr !== undefined
+          ? Math.round(params.expectedAmountInr * 100)
+          : undefined;
+      const completedDetail = data.paymentDetails?.find(
+        (d) => d.state === 'COMPLETED',
+      );
+      const amountOk =
+        expectedPaise === undefined ||
+        Number(data.amount || 0) + 1 >= expectedPaise;
+      if (data.state !== 'COMPLETED' || !amountOk) {
+        return { ok: false, provider: 'phonepe', gatewayPaymentId: '', isSimulated: false };
+      }
+      return {
+        ok: true,
+        provider: 'phonepe',
+        gatewayPaymentId: String(
+          completedDetail?.transactionId || data.orderId || params.gatewayOrderId,
+        ),
+        isSimulated: false,
       };
     }
 
@@ -962,6 +1219,28 @@ export class RazorpayGatewayService {
     return crypto.timingSafeEqual(a, b);
   }
 
+  async verifyPhonePeWebhookAuthorization(
+    authorizationHeader: string | undefined,
+    shopId?: string,
+  ): Promise<boolean> {
+    if (!authorizationHeader) return false;
+    const resolved = await this.resolveCredentials(shopId);
+    const webhookAuth =
+      resolved.webhookSecret ||
+      (resolved.status.simulatorEnabled ? this.simulatorSecret : undefined);
+    if (!webhookAuth) return false;
+
+    const cleanHeader = authorizationHeader.replace(/^SHA256\s+/i, '').trim();
+    const expected = webhookAuth.includes(':')
+      ? crypto.createHash('sha256').update(webhookAuth).digest('hex')
+      : webhookAuth.trim();
+
+    const a = Buffer.from(expected.toLowerCase(), 'utf8');
+    const b = Buffer.from(cleanHeader.toLowerCase(), 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
   async createRefund(params: {
     gatewayOrderId?: string;
     gatewayPaymentId: string;
@@ -976,7 +1255,8 @@ export class RazorpayGatewayService {
   }> {
     if (
       params.gatewayPaymentId.startsWith('pay_sim_') ||
-      params.gatewayPaymentId.startsWith('cf_pay_sim_')
+      params.gatewayPaymentId.startsWith('cf_pay_sim_') ||
+      params.gatewayPaymentId.startsWith('pp_pay_sim_')
     ) {
       return {
         refundId: `rfnd_sim_${crypto.randomBytes(6).toString('hex')}`,
@@ -986,6 +1266,57 @@ export class RazorpayGatewayService {
     }
 
     const resolved = await this.resolveCredentials(params.shopId);
+    const isPhonePe =
+      params.providerHint === 'phonepe' ||
+      params.gatewayOrderId?.startsWith('pp_') ||
+      resolved.status.provider === 'phonepe';
+
+    if (isPhonePe) {
+      if (!resolved.status.keyId || !resolved.keySecret || !params.gatewayOrderId) {
+        throw new ServiceUnavailableException(
+          'PhonePe Client ID, Client Secret, and order ID are required for automatic refund.',
+        );
+      }
+      const accessToken = await this.getPhonePeAccessToken(
+        resolved.status.environment,
+        resolved.status.keyId,
+        resolved.keySecret,
+      );
+      const merchantRefundId = `pp_rfnd_${crypto.randomBytes(6).toString('hex')}`;
+      const res = await fetch(
+        `${this.getPhonePeBaseUrl(resolved.status.environment)}/payments/v2/refund`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `O-Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            merchantRefundId,
+            originalMerchantOrderId: params.gatewayOrderId,
+            amount: Math.max(100, Math.round(params.amountInr * 100)),
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        refundId?: string;
+        state?: string;
+        message?: string;
+      };
+      if (!res.ok || (!body.refundId && !merchantRefundId)) {
+        this.logger.error(
+          `PhonePe refund failed (${res.status}): ${JSON.stringify(body)}`,
+        );
+        throw new ServiceUnavailableException(
+          body.message || 'PhonePe automatic refund failed.',
+        );
+      }
+      return {
+        refundId: String(body.refundId || merchantRefundId),
+        status: (body.state || 'PENDING').toLowerCase(),
+        isSimulated: false,
+      };
+    }
     const isCashfree =
       params.providerHint === 'cashfree' ||
       params.gatewayOrderId?.startsWith('cf_') ||

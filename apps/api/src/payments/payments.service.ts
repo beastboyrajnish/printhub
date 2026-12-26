@@ -80,7 +80,7 @@ export class PaymentsService {
       throw new NotFoundException('Order not found for this tracking link.');
     }
     const order = res.rows[0];
-    if (!['razorpay', 'cashfree'].includes(order.payment_method)) {
+    if (!['razorpay', 'cashfree', 'phonepe'].includes(order.payment_method)) {
       throw new BadRequestException('Order is not configured for online gateway payment.');
     }
     if (order.payment_status === 'verified') {
@@ -145,7 +145,9 @@ export class PaymentsService {
     const prefix =
       gatewayOrderId.startsWith('cf_ord_sim_') || gwStatus.provider === 'cashfree'
         ? 'cf_pay_sim_'
-        : 'pay_sim_';
+        : gatewayOrderId.startsWith('pp_ord_sim_') || gwStatus.provider === 'phonepe'
+          ? 'pp_pay_sim_'
+          : 'pay_sim_';
     const gatewayPaymentId = `${prefix}${crypto.randomBytes(8).toString('hex')}`;
     const signature = this.gateway.signSimulatedCheckout(
       gatewayOrderId,
@@ -191,7 +193,7 @@ export class PaymentsService {
       throw new NotFoundException('Order not found for this tracking link.');
     }
     const order = res.rows[0];
-    if (!['razorpay', 'cashfree'].includes(order.payment_method)) {
+    if (!['razorpay', 'cashfree', 'phonepe'].includes(order.payment_method)) {
       throw new BadRequestException('Order is not configured for online gateway payment.');
     }
     if (order.payment_status === 'verified') {
@@ -244,7 +246,11 @@ export class PaymentsService {
     source: 'checkout_verify' | 'webhook';
   }) {
     const providerLabel =
-      params.provider === 'cashfree' ? 'Cashfree' : 'Razorpay';
+      params.provider === 'cashfree'
+        ? 'Cashfree'
+        : params.provider === 'phonepe'
+          ? 'PhonePe'
+          : 'Razorpay';
     await this.db.withTransaction(async (client) => {
       await client.query(
         `UPDATE payments
@@ -329,7 +335,9 @@ export class PaymentsService {
         action:
           params.provider === 'cashfree'
             ? 'payment.cashfree_verified'
-            : 'payment.razorpay_verified',
+            : params.provider === 'phonepe'
+              ? 'payment.phonepe_verified'
+              : 'payment.razorpay_verified',
         resourceType: 'order',
         resourceId: params.orderId,
         metadata: {
@@ -375,13 +383,20 @@ export class PaymentsService {
       throw new NotFoundException('Order payment record not found.');
     }
     const row = res.rows[0];
-    if (!['razorpay', 'cashfree'].includes(row.payment_method) || !row.gateway_payment_id) {
+    if (
+      !['razorpay', 'cashfree', 'phonepe'].includes(row.payment_method) ||
+      !row.gateway_payment_id
+    ) {
       throw new BadRequestException(
         'Automatic gateway refund is only available for verified online gateway payments.',
       );
     }
     const providerLabel =
-      row.payment_method === 'cashfree' ? 'Cashfree' : 'Razorpay';
+      row.payment_method === 'cashfree'
+        ? 'Cashfree'
+        : row.payment_method === 'phonepe'
+          ? 'PhonePe'
+          : 'Razorpay';
     if (row.gateway_refund_id) {
       return {
         refundId: row.gateway_refund_id,
@@ -395,7 +410,12 @@ export class PaymentsService {
       gatewayPaymentId: row.gateway_payment_id,
       amountInr,
       shopId: params.shopId,
-      providerHint: row.payment_method === 'cashfree' ? 'cashfree' : 'razorpay',
+      providerHint:
+        row.payment_method === 'cashfree'
+          ? 'cashfree'
+          : row.payment_method === 'phonepe'
+            ? 'phonepe'
+            : 'razorpay',
       notes: {
         orderId: params.orderId,
         orderCode: row.order_code,
@@ -762,6 +782,151 @@ export class PaymentsService {
     return { ok: true, eventId, eventType };
   }
 
+  async handlePhonePeWebhook(
+    authorizationHeader: string | undefined,
+    body: Record<string, unknown>,
+  ) {
+    const payloadObj = (body.payload as Record<string, unknown>) || body;
+    const metaInfo = (payloadObj.metaInfo as Record<string, string>) || {};
+    const webhookShopId =
+      metaInfo.udf1 === 'customer_order' && metaInfo.udf2
+        ? metaInfo.udf2
+        : undefined;
+
+    if (
+      !(await this.gateway.verifyPhonePeWebhookAuthorization(
+        authorizationHeader,
+        webhookShopId,
+      ))
+    ) {
+      throw new ForbiddenException('Invalid PhonePe webhook authorization.');
+    }
+
+    const eventType = String(body.event || 'unknown');
+    const gatewayOrderId = String(payloadObj.merchantOrderId || '');
+    const details = Array.isArray(payloadObj.paymentDetails)
+      ? (payloadObj.paymentDetails as Array<{ transactionId?: string; state?: string }>)
+      : [];
+    const paidDetail = details.find((d) => d.state === 'COMPLETED');
+    const gatewayPaymentId = String(
+      paidDetail?.transactionId || payloadObj.orderId || '',
+    );
+    const eventId = `pp:${eventType}:${gatewayPaymentId || gatewayOrderId || crypto.randomBytes(6).toString('hex')}`;
+
+    const ins = await this.db.query(
+      `INSERT INTO payment_gateway_events (provider, event_id, event_type, payload)
+       VALUES ('phonepe', $1, $2, $3::jsonb)
+       ON CONFLICT (event_id) DO NOTHING
+       RETURNING id`,
+      [eventId, eventType, JSON.stringify(body)],
+    );
+    if (ins.rowCount === 0) {
+      return { ok: true, duplicate: true };
+    }
+
+    if (
+      eventType === 'checkout.order.completed' &&
+      payloadObj.state === 'COMPLETED' &&
+      gatewayOrderId &&
+      gatewayPaymentId
+    ) {
+      if (metaInfo.udf1 === 'shop_subscription' && metaInfo.udf2) {
+        const shopId = metaInfo.udf2;
+        const subRes = await this.db.query<{
+          id: string;
+          current_period_end: string | null;
+          monthly_price_inr: string;
+        }>(
+          `SELECT id, current_period_end, monthly_price_inr FROM subscriptions WHERE shop_id = $1`,
+          [shopId],
+        );
+        if (subRes.rowCount && subRes.rowCount > 0) {
+          const existingPay = await this.db.query(
+            `SELECT 1 FROM subscription_payments WHERE gateway_payment_id = $1`,
+            [gatewayPaymentId],
+          );
+          if (!existingPay.rowCount || existingPay.rowCount === 0) {
+            const sub = subRes.rows[0];
+            const amountInr = Number(sub.monthly_price_inr || 199);
+            const startFrom =
+              sub.current_period_end && new Date(sub.current_period_end) > new Date()
+                ? new Date(sub.current_period_end)
+                : new Date();
+            const periodEnd = new Date(startFrom);
+            periodEnd.setDate(periodEnd.getDate() + 30);
+
+            await this.db.withTransaction(async (client) => {
+              await client.query(
+                `UPDATE subscriptions
+                 SET status = 'active',
+                     current_period_start = $2,
+                     current_period_end = $3,
+                     grace_ends_at = NULL,
+                     updated_at = NOW()
+                 WHERE id = $1`,
+                [sub.id, startFrom.toISOString(), periodEnd.toISOString()],
+              );
+              await client.query(
+                `INSERT INTO subscription_payments (
+                  subscription_id, shop_id, amount_inr, status, payment_reference,
+                  provider_name, gateway_order_id, gateway_payment_id, period_start, period_end
+                ) VALUES ($1, $2, $3, 'paid', $4, 'phonepe', $5, $4, $6, $7)`,
+                [
+                  sub.id,
+                  shopId,
+                  amountInr,
+                  gatewayPaymentId,
+                  gatewayOrderId,
+                  startFrom.toISOString(),
+                  periodEnd.toISOString(),
+                ],
+              );
+              await client.query(
+                `UPDATE shops SET status = 'active', updated_at = NOW() WHERE id = $1 AND status = 'suspended'`,
+                [shopId],
+              );
+            });
+          }
+        }
+      } else {
+        const ordRes = await this.db.query<{
+          id: string;
+          order_code: string;
+          shop_id: string;
+          acceptance_mode: string;
+          status: string;
+          payment_status: string;
+          total_amount: string;
+        }>(
+          `SELECT o.id, o.order_code, o.shop_id, s.acceptance_mode, o.status, o.payment_status, o.total_amount
+           FROM payments p
+           JOIN orders o ON o.id = p.order_id
+           JOIN shops s ON s.id = o.shop_id
+           WHERE p.gateway_order_id = $1`,
+          [gatewayOrderId],
+        );
+        if (ordRes.rowCount && ordRes.rowCount > 0 && ordRes.rows[0].payment_status !== 'verified') {
+          const ord = ordRes.rows[0];
+          await this.markOrderRazorpayVerified({
+            orderId: ord.id,
+            orderCode: ord.order_code,
+            shopId: ord.shop_id,
+            acceptanceMode: ord.acceptance_mode,
+            orderStatus: ord.status,
+            totalAmount: Number(ord.total_amount),
+            gatewayOrderId,
+            gatewayPaymentId,
+            signature: null,
+            provider: 'phonepe',
+            source: 'webhook',
+          });
+        }
+      }
+    }
+
+    return { ok: true, eventId, eventType };
+  }
+
   /**
    * Customer reports they paid via static UPI QR.
    * NEVER marks payment as verified—only sets verification_status = 'reported'.
@@ -913,17 +1078,21 @@ export class PaymentsService {
       );
     });
 
-    // If auto-accept is enabled and payment is now verified, safely accept & enqueue!
+    // Move verified UPI order straight into the printing queue
     let autoAccepted = false;
     if (
       decision === 'verified' &&
-      order.acceptance_mode === 'auto' &&
       ['pending', 'awaiting_payment_verification', 'payment_pending'].includes(
         order.status,
       )
     ) {
       await this.db.query(
-        `UPDATE orders SET status = 'accepted', acceptance_mode = 'auto', accepted_at = NOW(), updated_at = NOW() WHERE id = $1`,
+        `UPDATE orders
+         SET status = 'accepted',
+             acceptance_mode = COALESCE(acceptance_mode, 'auto'),
+             accepted_at = COALESCE(accepted_at, NOW()),
+             updated_at = NOW()
+         WHERE id = $1`,
         [orderId],
       );
       await this.printers.enqueueForOrder(orderId, shopId);

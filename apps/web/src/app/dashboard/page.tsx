@@ -331,12 +331,24 @@ export default function ShopkeeperDashboardPage() {
     setPopupBusy(true);
     setPopupError(null);
     try {
+      const targetOrder = orders.find((o) => o.id === orderId);
       if (decision === 'accept') {
-        await apiFetch(`/orders/${orderId}/accept`, {
-          method: 'POST',
-          token: auth.accessToken,
-          body: JSON.stringify({}),
-        });
+        if (
+          targetOrder?.payment_method === 'upi' &&
+          targetOrder?.payment_status !== 'verified'
+        ) {
+          await apiFetch(`/payments/${orderId}/verify`, {
+            method: 'POST',
+            token: auth.accessToken,
+            body: JSON.stringify({ decision: 'verified' }),
+          });
+        } else {
+          await apiFetch(`/orders/${orderId}/accept`, {
+            method: 'POST',
+            token: auth.accessToken,
+            body: JSON.stringify({}),
+          });
+        }
       } else {
         await apiFetch(`/orders/${orderId}/reject`, {
           method: 'POST',
@@ -520,9 +532,19 @@ export default function ShopkeeperDashboardPage() {
                     ₹{Number(o.total_amount).toFixed(2)}
                   </td>
                   <td className="px-4 py-3">
-                    <span className="font-semibold uppercase text-slate-700">
-                      {o.payment_method}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold uppercase text-slate-700">
+                        {o.payment_method}
+                      </span>
+                      {o.payment_method === 'upi' && (
+                        <StatusBadge value={o.payment_status} />
+                      )}
+                    </div>
+                    {o.customer_reference && (
+                      <p className="mt-0.5 text-[10px] font-medium text-blue-700">
+                        Ref: {o.customer_reference}
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <StatusBadge value={o.status} />
@@ -543,7 +565,10 @@ export default function ShopkeeperDashboardPage() {
                             onClick={() => handlePopupDecision(o.id, 'accept')}
                             className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
-                            Accept
+                            {o.payment_method === 'upi' &&
+                            o.payment_status !== 'verified'
+                              ? 'Verify Paid & Print'
+                              : 'Accept'}
                           </button>
                           <button
                             type="button"
@@ -604,11 +629,19 @@ export default function ShopkeeperDashboardPage() {
     setPopupError(null);
     try {
       for (const o of newOrders) {
-        await apiFetch(`/orders/${o.id}/accept`, {
-          method: 'POST',
-          token: auth.accessToken,
-          body: JSON.stringify({}),
-        });
+        if (o.payment_method === 'upi' && o.payment_status !== 'verified') {
+          await apiFetch(`/payments/${o.id}/verify`, {
+            method: 'POST',
+            token: auth.accessToken,
+            body: JSON.stringify({ decision: 'verified' }),
+          });
+        } else {
+          await apiFetch(`/orders/${o.id}/accept`, {
+            method: 'POST',
+            token: auth.accessToken,
+            body: JSON.stringify({}),
+          });
+        }
       }
       setActedOrderIds((prev) => [...prev, ...newOrders.map((o) => o.id)]);
       await loadAll(auth.accessToken, auth.user.role);
@@ -868,6 +901,9 @@ export default function ShopkeeperDashboardPage() {
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
                                 {o.payment_method}
                               </span>
+                              {o.payment_method === 'upi' && (
+                                <StatusBadge value={o.payment_status} />
+                              )}
                               <span className="text-xs font-bold text-blue-700">
                                 ₹{Number(o.total_amount).toFixed(2)}
                               </span>
@@ -901,7 +937,10 @@ export default function ShopkeeperDashboardPage() {
                               onClick={() => handlePopupDecision(o.id, 'accept')}
                               className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                             >
-                              Accept
+                              {o.payment_method === 'upi' &&
+                              o.payment_status !== 'verified'
+                                ? 'Verify Paid & Print'
+                                : 'Accept'}
                             </button>
                             <button
                               type="button"
@@ -1428,7 +1467,10 @@ export default function ShopkeeperDashboardPage() {
                 }
                 className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                Accept
+                {activePopupOrder.payment_method === 'upi' &&
+                activePopupOrder.payment_status !== 'verified'
+                  ? 'Verify Paid'
+                  : 'Accept'}
               </button>
               <button
                 type="button"

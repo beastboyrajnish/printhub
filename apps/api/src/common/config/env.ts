@@ -41,6 +41,11 @@ export interface AppEnvConfig {
   cashfreeSecretKey?: string;
   cashfreeWebhookSecret?: string;
   cashfreeEnvironment: 'sandbox' | 'production';
+  phonepeClientId?: string;
+  phonepeClientSecret?: string;
+  phonepeClientVersion: string;
+  phonepeWebhookSecret?: string;
+  phonepeEnvironment: 'sandbox' | 'production';
 }
 
 export function getEnvConfig(): AppEnvConfig {
@@ -108,5 +113,11 @@ export function getEnvConfig(): AppEnvConfig {
     cashfreeWebhookSecret: process.env.CASHFREE_WEBHOOK_SECRET?.trim() || undefined,
     cashfreeEnvironment:
       process.env.CASHFREE_ENV === 'production' ? 'production' : 'sandbox',
+    phonepeClientId: process.env.PHONEPE_CLIENT_ID?.trim() || undefined,
+    phonepeClientSecret: process.env.PHONEPE_CLIENT_SECRET?.trim() || undefined,
+    phonepeClientVersion: process.env.PHONEPE_CLIENT_VERSION?.trim() || '1',
+    phonepeWebhookSecret: process.env.PHONEPE_WEBHOOK_SECRET?.trim() || undefined,
+    phonepeEnvironment:
+      process.env.PHONEPE_ENV === 'production' ? 'production' : 'sandbox',
   };
 }

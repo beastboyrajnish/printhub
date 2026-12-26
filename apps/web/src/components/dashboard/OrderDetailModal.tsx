@@ -124,11 +124,17 @@ export function OrderDetailModal({
               </div>
               <div>
                 <p className="text-xs text-slate-500">Payment</p>
-                <div className="mt-1 flex items-center gap-2">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <span className="font-bold uppercase text-slate-900">
                     {detail.order.payment_method}
                   </span>
+                  <StatusBadge value={detail.order.payment_status} />
                 </div>
+                {detail.order.customer_reference && (
+                  <p className="mt-0.5 text-[11px] font-medium text-blue-800">
+                    UTR/Ref: {detail.order.customer_reference}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -204,17 +210,54 @@ export function OrderDetailModal({
 
             {/* Order Lifecycle Action Buttons */}
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+              {detail.order.payment_method === 'upi' &&
+                detail.order.payment_status !== 'verified' &&
+                !['rejected', 'cancelled', 'expired'].includes(
+                  detail.order.status,
+                ) && (
+                  <>
+                    <button
+                      disabled={actionBusy}
+                      onClick={() =>
+                        runAction(`/payments/${orderId}/verify`, {
+                          decision: 'verified',
+                        })
+                      }
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      Verify UPI Payment &amp; Queue Print
+                    </button>
+                    <button
+                      disabled={actionBusy}
+                      onClick={() =>
+                        runAction(`/payments/${orderId}/verify`, {
+                          decision: 'rejected',
+                          note: 'UPI payment not received yet',
+                        })
+                      }
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      Payment Not Received
+                    </button>
+                  </>
+                )}
+
               {['pending', 'payment_pending', 'awaiting_payment_verification'].includes(
                 detail.order.status,
               ) && (
                 <>
-                  <button
-                    disabled={actionBusy}
-                    onClick={() => runAction(`/orders/${orderId}/accept`)}
-                    className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    Accept &amp; Start Printing
-                  </button>
+                  {!(
+                    detail.order.payment_method === 'upi' &&
+                    detail.order.payment_status !== 'verified'
+                  ) && (
+                    <button
+                      disabled={actionBusy}
+                      onClick={() => runAction(`/orders/${orderId}/accept`)}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      Accept &amp; Start Printing
+                    </button>
+                  )}
                   <button
                     disabled={actionBusy}
                     onClick={() =>

@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Res,
   UploadedFile,
   UseGuards,
@@ -45,11 +46,20 @@ export class ShopsController {
   }
 
   @Get('public/:slug/upi-qr')
-  async getUpiQr(@Param('slug') slug: string, @Res() res: Response) {
-    const buf = await this.shopsService.getPublicAsset(slug, 'upi_qr');
-    res.setHeader('Content-Type', 'image/png');
+  async getUpiQr(
+    @Param('slug') slug: string,
+    @Res() res: Response,
+    @Query('amount') amount?: string,
+    @Query('note') note?: string,
+    @Query('exact') exact?: string,
+  ) {
+    const { buffer, mimeType } = await this.shopsService.getShopUpiQrAsset(
+      slug,
+      { amount, note, exact: exact === '1' || exact === 'true' },
+    );
+    res.setHeader('Content-Type', mimeType);
     res.setHeader('Cache-Control', 'no-store');
-    res.send(buf);
+    res.send(buffer);
   }
 
   @UseGuards(AuthGuard, RolesGuard)

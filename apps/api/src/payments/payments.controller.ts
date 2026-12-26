@@ -47,6 +47,14 @@ export class PaymentsController {
     return this.payments.handleCashfreeWebhook(raw, signature, timestamp, body);
   }
 
+  @Post('webhook/phonepe')
+  phonepeWebhook(
+    @Headers('authorization') authorization: string | undefined,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.payments.handlePhonePeWebhook(authorization, body);
+  }
+
   @Post('track/:token/gateway/order')
   createCustomerGatewayOrder(@Param('token') token: string) {
     return this.payments.createCustomerRazorpayOrder(token);
