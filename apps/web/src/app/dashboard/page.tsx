@@ -25,6 +25,7 @@ import {
   VolumeX,
   ExternalLink,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import { ApiError, apiFetch, API_URL, clearStoredAuth, getStoredAuth } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -39,6 +40,7 @@ import {
   SubscriptionPanel,
   UpiAndProfilePanel,
 } from '@/components/dashboard/SettingsPanels';
+import { ShopQrThemeStudio } from '@/components/dashboard/ShopQrThemeStudio';
 
 type DashboardView =
   | 'overview'
@@ -49,6 +51,7 @@ type DashboardView =
   | 'print_queue'
   | 'pricing'
   | 'upi_qr'
+  | 'qr_poster'
   | 'profile'
   | 'subscription'
   | 'reports'
@@ -423,6 +426,7 @@ export default function ShopkeeperDashboardPage() {
     { id: 'print_queue', label: 'Print Queue', icon: <ListOrdered className="h-4 w-4" /> },
     { id: 'pricing', label: 'Pricing Settings', icon: <IndianRupee className="h-4 w-4" /> },
     { id: 'upi_qr', label: 'Payments & UPI QR', icon: <QrCode className="h-4 w-4" /> },
+    { id: 'qr_poster', label: 'Unique QR Theme Studio', icon: <Sparkles className="h-4 w-4" /> },
     { id: 'profile', label: 'Shop Profile & Branding', icon: <Store className="h-4 w-4" /> },
     { id: 'subscription', label: 'Subscription', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },
@@ -1099,10 +1103,15 @@ export default function ShopkeeperDashboardPage() {
             />
           )}
 
+          {view === 'qr_poster' && (
+            <ShopQrThemeStudio shop={shop} pricing={pricing} />
+          )}
+
           {view === 'profile' && (
             <UpiAndProfilePanel
               token={auth.accessToken}
               shop={shop}
+              pricing={pricing}
               mode="profile"
               onSaved={() => loadAll(auth.accessToken, auth.user.role)}
             />

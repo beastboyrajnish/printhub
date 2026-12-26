@@ -11,6 +11,7 @@ import {
   openRazorpayCheckoutModal,
 } from '@/lib/razorpay';
 import { StatusBadge } from '@/components/StatusBadge';
+import { ShopQrThemeStudio } from '@/components/dashboard/ShopQrThemeStudio';
 
 export function PricingSettingsPanel({
   token,
@@ -233,12 +234,14 @@ export function PricingSettingsPanel({
 export function UpiAndProfilePanel({
   token,
   shop,
+  pricing,
   mode,
   onSaved,
 }: {
   token: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   shop: any;
+  pricing?: ShopPricingConfig | null;
   mode: 'upi' | 'profile';
   onSaved: () => void;
 }) {
@@ -672,10 +675,10 @@ export function UpiAndProfilePanel({
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-3">
+    <div className="space-y-6">
       <form
         onSubmit={saveProfile}
-        className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2"
+        className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
       >
         <h2 className="text-base font-bold text-slate-900">
           Shop Profile, Branding &amp; Acceptance Mode
@@ -777,35 +780,11 @@ export function UpiAndProfilePanel({
         </button>
       </form>
 
-      {/* Printable Shop QR Poster */}
-      <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-        <span className="text-xs font-bold uppercase tracking-wide text-blue-600">
-          Your Customer QR Code
-        </span>
-        <h3 className="mt-1 font-bold text-slate-900">{shop.name}</h3>
-        {shop.qrDataUrl && (
-          <img
-            src={shop.qrDataUrl}
-            alt="Shop QR Code"
-            className="mt-4 h-48 w-48 rounded-xl border border-slate-200 p-2"
-          />
-        )}
-        <a
-          href={shop.shopUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-3 break-all text-xs font-medium text-blue-600 hover:underline"
-        >
-          {shop.shopUrl}
-        </a>
-        <a
-          href={shop.qrDataUrl}
-          download={`${shop.slug}-qr.png`}
-          className="mt-4 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          Download QR Poster Image
-        </a>
-      </div>
+      <ShopQrThemeStudio
+        shop={shop}
+        pricing={pricing}
+        brandColorOverride={form.brandColor}
+      />
     </div>
   );
 }
