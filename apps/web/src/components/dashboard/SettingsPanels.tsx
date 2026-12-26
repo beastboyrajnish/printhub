@@ -660,7 +660,11 @@ export function UpiAndProfilePanel({
                 placeholder={
                   gwConfig.hasKeySecret
                     ? 'Leave blank to keep existing secret'
-                    : 'Enter Cashfree Secret Key (x-client-secret)'
+                    : gwConfig.provider === 'phonepe'
+                      ? 'Enter PhonePe Client Secret'
+                      : gwConfig.provider === 'razorpay'
+                        ? 'Enter Razorpay Key Secret'
+                        : 'Enter Cashfree Secret Key (x-client-secret)'
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
@@ -684,7 +688,7 @@ export function UpiAndProfilePanel({
               disabled={gwBusy}
               className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {gwBusy ? 'Saving...' : 'Save Cashfree Settings'}
+              {gwBusy ? 'Saving...' : 'Save Gateway Settings'}
             </button>
             <button
               type="button"
