@@ -1237,5 +1237,106 @@ describe('Print Hub Complete End-to-End Workflows', () => {
       expect(tracked.body.order.status).toBe('queued');
       expect(tracked.body.payment.customerReference).toBe('UTR412345678901');
     });
+
+    it('supports PhonePe PG v2 (Admin & Shop config, subscription, customer checkout, auto-refund & webhook)', async () => {
+      try {
+        await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            provider: 'phonepe',
+            environment: 'sandbox',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          })
+          .expect(200);
+
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            provider: 'phonepe',
+            environment: 'sandbox',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          })
+          .expect(200);
+
+        const pubShop = await request(app.getHttpServer())
+          .get('/shops/public/campus-copy-center')
+          .expect(200);
+        expect(pubShop.body.gateway.provider).toBe('phonepe');
+        expect(pubShop.body.gateway.available).toBe(true);
+
+        const ordRes = await request(app.getHttpServer())
+          .post('/orders/shop/campus-copy-center')
+          .attach('document', samplePng, {
+            filename: 'phonepe-order.png',
+            contentType: 'image/png',
+          })
+          .field(
+            'payload',
+            JSON.stringify({
+              customerLabel: 'PhonePe Customer',
+              templateType: 'normal',
+              copies: 1,
+              paperSize: 'A4',
+              colorMode: 'bw',
+              duplex: 'single',
+              paymentMethod: 'phonepe',
+            }),
+          )
+          .expect(201);
+        expect(ordRes.body.status).toBe('payment_pending');
+
+        const gwCreate = await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/order`)
+          .expect(201);
+        expect(gwCreate.body.provider).toBe('phonepe');
+        expect(gwCreate.body.gatewayOrderId).toMatch(/^pp_ord_sim_/);
+
+        const gwPaid = await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/simulate`)
+          .send({ gatewayOrderId: gwCreate.body.gatewayOrderId })
+          .expect(201);
+        expect(gwPaid.body.paymentStatus).toBe('verified');
+        expect(gwPaid.body.gatewayPaymentId).toMatch(/^pp_pay_sim_/);
+
+        const rej = await request(app.getHttpServer())
+          .post(`/orders/${ordRes.body.orderId}/reject`)
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({ reason: 'Paper out for PhonePe test' })
+          .expect(201);
+        expect(rej.body.status).toBe('rejected');
+        expect(rej.body.refundInstructions).toContain('PhonePe');
+
+        await request(app.getHttpServer())
+          .post('/payments/webhook/phonepe')
+          .set('authorization', 'invalid-hash')
+          .send({ event: 'checkout.order.completed', payload: {} })
+          .expect(403);
+      } finally {
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            provider: 'cashfree',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
+        await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            provider: 'cashfree',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
+      }
+    });
   });
 });

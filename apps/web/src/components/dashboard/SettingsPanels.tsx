@@ -327,7 +327,7 @@ export function UpiAndProfilePanel({
         method: 'PUT',
         token,
         body: JSON.stringify({
-          provider: 'cashfree',
+          provider: gwConfig.provider,
           environment: gwConfig.environment,
           isEnabled: gwConfig.isEnabled,
           simulatorEnabled: gwConfig.simulatorEnabled,
@@ -336,7 +336,7 @@ export function UpiAndProfilePanel({
         }),
       });
       setGwConfig({
-        provider: saved.provider || 'cashfree',
+        provider: saved.provider || gwConfig.provider,
         environment: saved.environment || gwConfig.environment,
         isEnabled: saved.isEnabled,
         simulatorEnabled: saved.simulatorEnabled,
@@ -347,7 +347,9 @@ export function UpiAndProfilePanel({
         effectiveMode: saved.effectiveStatus?.mode,
         effectiveSource: saved.effectiveStatus?.source,
       });
-      setGwMsg('Shop Cashfree gateway settings saved.');
+      setGwMsg(
+        `Shop ${gwConfig.provider === 'phonepe' ? 'PhonePe PG' : gwConfig.provider === 'razorpay' ? 'Razorpay' : 'Cashfree'} gateway settings saved.`,
+      );
       onSaved();
     } catch (err) {
       setGwErr(err instanceof Error ? err.message : 'Failed to save gateway settings.');
@@ -367,7 +369,7 @@ export function UpiAndProfilePanel({
           method: 'POST',
           token,
           body: JSON.stringify({
-            provider: 'cashfree',
+            provider: gwConfig.provider,
             environment: gwConfig.environment,
             keyId: gwConfig.keyId || undefined,
             keySecret: gwConfig.keySecret || undefined,
@@ -528,7 +530,7 @@ export function UpiAndProfilePanel({
           </div>
         </div>
 
-        {/* Shopkeeper Cashfree Automatic Gateway Config */}
+        {/* Shopkeeper Automatic Gateway Config */}
         <form
           onSubmit={saveGateway}
           className="space-y-4 border-t border-slate-200 pt-5"
@@ -536,14 +538,14 @@ export function UpiAndProfilePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Cashfree Automatic Payment Gateway
+                Automatic Payment Gateway (Cashfree / PhonePe PG / Razorpay)
               </h3>
               <p className="text-xs text-slate-600">
-                Add your own Cashfree App ID &amp; Secret Key so customer UPI/Card payments settle straight into your account, or leave keys blank to use the platform default.
+                Add your own Cashfree, PhonePe PG, or Razorpay API credentials so GPay, PhonePe, Paytm &amp; Card payments verify automatically and settle into your account.
               </p>
             </div>
             <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-700">
-              Cashfree • {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
+              {gwConfig.effectiveProvider || gwConfig.provider} • {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
             </span>
           </div>
 
@@ -557,7 +559,7 @@ export function UpiAndProfilePanel({
                 }
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
               />
-              Accept Online Cashfree Payments on Customer QR Page
+              Accept Online Gateway Payments on Customer QR Page
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -571,14 +573,33 @@ export function UpiAndProfilePanel({
                 }
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
               />
-              Enable Test Simulator (if no Cashfree keys saved)
+              Enable Test Simulator (if no keys saved)
             </label>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Cashfree Environment
+                Gateway Provider
+              </label>
+              <select
+                value={gwConfig.provider}
+                onChange={(e) =>
+                  setGwConfig((g) => ({
+                    ...g,
+                    provider: e.target.value as GatewayProvider,
+                  }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+              >
+                <option value="cashfree">Cashfree PG</option>
+                <option value="phonepe">PhonePe PG v2</option>
+                <option value="razorpay">Razorpay</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Environment
               </label>
               <select
                 value={gwConfig.environment}
@@ -596,7 +617,12 @@ export function UpiAndProfilePanel({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Shop Cashfree App ID (Optional)
+                {gwConfig.provider === 'phonepe'
+                  ? 'PhonePe Client ID'
+                  : gwConfig.provider === 'razorpay'
+                    ? 'Razorpay Key ID'
+                    : 'Cashfree App ID'}{' '}
+                (Optional)
               </label>
               <input
                 type="text"
@@ -604,13 +630,23 @@ export function UpiAndProfilePanel({
                 onChange={(e) =>
                   setGwConfig((g) => ({ ...g, keyId: e.target.value }))
                 }
-                placeholder="Enter Cashfree App ID (x-client-id)"
+                placeholder={
+                  gwConfig.provider === 'phonepe'
+                    ? 'PhonePe Client ID'
+                    : gwConfig.provider === 'razorpay'
+                      ? 'rzp_live_... or rzp_test_...'
+                      : 'Cashfree App ID (x-client-id)'
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Shop Cashfree Secret Key{' '}
+                {gwConfig.provider === 'phonepe'
+                  ? 'PhonePe Client Secret'
+                  : gwConfig.provider === 'razorpay'
+                    ? 'Razorpay Key Secret'
+                    : 'Cashfree Secret Key'}{' '}
                 {gwConfig.hasKeySecret && (
                   <span className="text-emerald-700">(Saved &amp; Encrypted)</span>
                 )}
@@ -826,6 +862,7 @@ export function SubscriptionPanel({
         environment?: GatewayEnvironment;
         gatewayOrderId: string;
         paymentSessionId?: string;
+        redirectUrl?: string;
         amountPaise: number;
         amountInr: number;
         keyId: string | null;
@@ -842,6 +879,14 @@ export function SubscriptionPanel({
         setSimProvider(gwOrder.provider || 'razorpay');
         setSimOrderId(gwOrder.gatewayOrderId);
         setBusy(false);
+        return;
+      }
+
+      if (gwOrder.provider === 'phonepe') {
+        if (!gwOrder.redirectUrl) {
+          throw new Error('PhonePe checkout URL missing on server.');
+        }
+        window.location.href = gwOrder.redirectUrl;
         return;
       }
 

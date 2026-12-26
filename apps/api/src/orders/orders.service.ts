@@ -39,7 +39,7 @@ export interface CreateOrderPayload {
   cropData?: CropRectNormalized;
   pageOrder?: number[];
   aadhaarOptions?: AadhaarLayoutOptions;
-  paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree';
+  paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree' | 'phonepe';
 }
 
 @Injectable()
@@ -98,11 +98,15 @@ export class OrdersService {
     }
 
     const isOnlineGateway = (method: string) =>
-      method === 'razorpay' || method === 'cashfree';
+      method === 'razorpay' || method === 'cashfree' || method === 'phonepe';
 
-    if (!['upi', 'cash', 'razorpay', 'cashfree'].includes(payload.paymentMethod)) {
+    if (
+      !['upi', 'cash', 'razorpay', 'cashfree', 'phonepe'].includes(
+        payload.paymentMethod,
+      )
+    ) {
       throw new BadRequestException(
-        'Payment method must be UPI, Cash, Cashfree, or Razorpay.',
+        'Payment method must be UPI, Cash, Cashfree, PhonePe, or Razorpay.',
       );
     }
     if (
@@ -458,11 +462,13 @@ export class OrdersService {
             payload.paymentMethod === 'cash' ? shop.cash_policy : null,
             payload.paymentMethod === 'cashfree'
               ? 'cashfree'
-              : payload.paymentMethod === 'razorpay'
-                ? 'razorpay'
-                : payload.paymentMethod === 'upi'
-                  ? 'static_upi_qr'
-                  : 'shop_cash',
+              : payload.paymentMethod === 'phonepe'
+                ? 'phonepe'
+                : payload.paymentMethod === 'razorpay'
+                  ? 'razorpay'
+                  : payload.paymentMethod === 'upi'
+                    ? 'static_upi_qr'
+                    : 'shop_cash',
           ],
         );
 
@@ -846,7 +852,7 @@ export class OrdersService {
       throw new BadRequestException(`Cannot accept order in status "${order.status}".`);
     }
     if (
-      ['razorpay', 'cashfree', 'upi'].includes(order.payment_method) &&
+      ['razorpay', 'cashfree', 'phonepe', 'upi'].includes(order.payment_method) &&
       order.payment_status !== 'verified'
     ) {
       throw new BadRequestException(
@@ -914,7 +920,7 @@ export class OrdersService {
     const order = res.rows[0];
 
     const autoGatewayRefund =
-      ['razorpay', 'cashfree'].includes(order.payment_method) &&
+      ['razorpay', 'cashfree', 'phonepe'].includes(order.payment_method) &&
       order.payment_status === 'verified';
     const needsManualRefund =
       order.payment_method === 'upi' &&
