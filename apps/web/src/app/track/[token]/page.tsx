@@ -17,7 +17,9 @@ import { apiFetch, API_URL } from '@/lib/api';
 import {
   GatewayEnvironment,
   GatewayProvider,
+  getGatewayLabel,
   openCashfreeCheckoutModal,
+  openPaytmCheckoutModal,
   openRazorpayCheckoutModal,
 } from '@/lib/razorpay';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -33,7 +35,7 @@ interface TrackedOrderResponse {
     rejectionReason: string | null;
     totalAmount: number;
     platformFee: number;
-    paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree' | 'phonepe';
+    paymentMethod: 'upi' | 'cash' | 'razorpay' | 'cashfree' | 'phonepe' | 'paytm';
     paymentStatus: string;
     createdAt: string;
   };
@@ -137,6 +139,30 @@ export default function TrackOrderPage({
           throw new Error('PhonePe checkout URL missing on server.');
         }
         window.location.href = gwOrder.redirectUrl;
+        return;
+      }
+
+      if (gwOrder.provider === 'paytm') {
+        if (!gwOrder.paymentSessionId || !gwOrder.keyId) {
+          throw new Error('Paytm transaction token missing on server.');
+        }
+        await openPaytmCheckoutModal({
+          mid: gwOrder.keyId,
+          environment: gwOrder.environment || 'sandbox',
+          orderId: gwOrder.gatewayOrderId,
+          txnToken: gwOrder.paymentSessionId,
+          amountInr: data?.order.totalAmount || gwOrder.amountPaise / 100,
+          onComplete: async () => {
+            await apiFetch(`/payments/track/${token}/gateway/verify`, {
+              method: 'POST',
+              body: JSON.stringify({
+                gatewayOrderId: gwOrder.gatewayOrderId,
+              }),
+            });
+            await fetchOrder();
+          },
+          onDismiss: () => setPayBusy(false),
+        });
         return;
       }
 
@@ -286,7 +312,7 @@ export default function TrackOrderPage({
   useEffect(() => {
     if (!data || typeof window === 'undefined') return;
     if (
-      !['razorpay', 'cashfree', 'phonepe'].includes(data.order.paymentMethod) ||
+      !['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(data.order.paymentMethod) ||
       data.order.paymentStatus === 'verified'
     ) {
       return;
@@ -432,7 +458,7 @@ export default function TrackOrderPage({
         </div>
 
         {/* Automatic Online Payment Gateway Card */}
-        {['razorpay', 'cashfree', 'phonepe'].includes(order.paymentMethod) &&
+        {['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(order.paymentMethod) &&
           !['rejected', 'cancelled', 'expired'].includes(order.status) && (
             <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -451,13 +477,7 @@ export default function TrackOrderPage({
               ) : (
                 <div className="mt-3 space-y-3">
                   <p className="text-xs text-slate-600">
-                    Complete payment via{' '}
-                    {order.paymentMethod === 'cashfree'
-                      ? 'Cashfree'
-                      : order.paymentMethod === 'phonepe'
-                        ? 'PhonePe PG'
-                        : 'Razorpay'}{' '}
-                    (GPay, PhonePe, Paytm, UPI, Cards, Netbanking) to start printing automatically.
+                    Complete payment via {getGatewayLabel(order.paymentMethod)} (GPay, PhonePe, Paytm, UPI, Cards, Netbanking) to start printing automatically.
                   </p>
                   {payError && (
                     <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
@@ -467,12 +487,7 @@ export default function TrackOrderPage({
                   {simGatewayOrderId ? (
                     <div className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
                       <p className="font-bold">
-                        {simProvider === 'cashfree'
-                          ? 'Cashfree'
-                          : simProvider === 'phonepe'
-                            ? 'PhonePe PG'
-                            : 'Razorpay'}{' '}
-                        Test Simulator (Order: {simGatewayOrderId})
+                        {getGatewayLabel(simProvider)} Test Simulator (Order: {simGatewayOrderId})
                       </p>
                       <p>
                         Gateway keys are not set; click below to complete HMAC-signed test verification.

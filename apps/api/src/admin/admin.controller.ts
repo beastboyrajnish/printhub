@@ -1,14 +1,5 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Patch,
-  Post,
-  Put,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { GatewayProvider } from '@printhub/shared';
 import { AdminService } from './admin.service';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -101,7 +92,7 @@ export class AdminController {
     @CurrentUser() user: JwtUserPayload,
     @Body()
     body: {
-      provider?: 'razorpay' | 'cashfree';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
@@ -118,7 +109,7 @@ export class AdminController {
   testGatewayConfig(
     @Body()
     body?: {
-      provider?: 'razorpay' | 'cashfree';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       keyId?: string;
       keySecret?: string;

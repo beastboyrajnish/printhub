@@ -7,7 +7,9 @@ import {
   GatewayEnvironment,
   GatewayProvider,
   GatewayStatus,
+  getGatewayLabel,
   openCashfreeCheckoutModal,
+  openPaytmCheckoutModal,
   openRazorpayCheckoutModal,
 } from '@/lib/razorpay';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -348,7 +350,7 @@ export function UpiAndProfilePanel({
         effectiveSource: saved.effectiveStatus?.source,
       });
       setGwMsg(
-        `Shop ${gwConfig.provider === 'phonepe' ? 'PhonePe PG' : gwConfig.provider === 'razorpay' ? 'Razorpay' : 'Cashfree'} gateway settings saved.`,
+        `Shop ${getGatewayLabel(gwConfig.provider)} gateway settings saved.`,
       );
       onSaved();
     } catch (err) {
@@ -538,10 +540,10 @@ export function UpiAndProfilePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Automatic Payment Gateway (Cashfree / PhonePe PG / Razorpay)
+                Automatic Payment Gateway (Cashfree / PhonePe PG / Paytm PG / Razorpay)
               </h3>
               <p className="text-xs text-slate-600">
-                Add your own Cashfree, PhonePe PG, or Razorpay API credentials so GPay, PhonePe, Paytm &amp; Card payments verify automatically and settle into your account.
+                Add your own Cashfree, PhonePe PG, Paytm PG, or Razorpay API credentials so GPay, PhonePe, Paytm &amp; Card payments verify automatically and settle into your account.
               </p>
             </div>
             <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-700">
@@ -594,6 +596,7 @@ export function UpiAndProfilePanel({
               >
                 <option value="cashfree">Cashfree PG</option>
                 <option value="phonepe">PhonePe PG v2</option>
+                <option value="paytm">Paytm PG</option>
                 <option value="razorpay">Razorpay</option>
               </select>
             </div>
@@ -619,9 +622,11 @@ export function UpiAndProfilePanel({
               <label className="block text-xs font-semibold text-slate-700">
                 {gwConfig.provider === 'phonepe'
                   ? 'PhonePe Client ID'
-                  : gwConfig.provider === 'razorpay'
-                    ? 'Razorpay Key ID'
-                    : 'Cashfree App ID'}{' '}
+                  : gwConfig.provider === 'paytm'
+                    ? 'Paytm Merchant ID (MID)'
+                    : gwConfig.provider === 'razorpay'
+                      ? 'Razorpay Key ID'
+                      : 'Cashfree App ID'}{' '}
                 (Optional)
               </label>
               <input
@@ -633,9 +638,11 @@ export function UpiAndProfilePanel({
                 placeholder={
                   gwConfig.provider === 'phonepe'
                     ? 'PhonePe Client ID'
-                    : gwConfig.provider === 'razorpay'
-                      ? 'rzp_live_... or rzp_test_...'
-                      : 'Cashfree App ID (x-client-id)'
+                    : gwConfig.provider === 'paytm'
+                      ? 'Paytm Merchant ID (MID)'
+                      : gwConfig.provider === 'razorpay'
+                        ? 'rzp_live_... or rzp_test_...'
+                        : 'Cashfree App ID (x-client-id)'
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
@@ -644,9 +651,11 @@ export function UpiAndProfilePanel({
               <label className="block text-xs font-semibold text-slate-700">
                 {gwConfig.provider === 'phonepe'
                   ? 'PhonePe Client Secret'
-                  : gwConfig.provider === 'razorpay'
-                    ? 'Razorpay Key Secret'
-                    : 'Cashfree Secret Key'}{' '}
+                  : gwConfig.provider === 'paytm'
+                    ? 'Paytm Merchant Key'
+                    : gwConfig.provider === 'razorpay'
+                      ? 'Razorpay Key Secret'
+                      : 'Cashfree Secret Key'}{' '}
                 {gwConfig.hasKeySecret && (
                   <span className="text-emerald-700">(Saved &amp; Encrypted)</span>
                 )}
@@ -662,9 +671,11 @@ export function UpiAndProfilePanel({
                     ? 'Leave blank to keep existing secret'
                     : gwConfig.provider === 'phonepe'
                       ? 'Enter PhonePe Client Secret'
-                      : gwConfig.provider === 'razorpay'
-                        ? 'Enter Razorpay Key Secret'
-                        : 'Enter Cashfree Secret Key (x-client-secret)'
+                      : gwConfig.provider === 'paytm'
+                        ? 'Enter Paytm Merchant Key'
+                        : gwConfig.provider === 'razorpay'
+                          ? 'Enter Razorpay Key Secret'
+                          : 'Enter Cashfree Secret Key (x-client-secret)'
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
               />
@@ -894,6 +905,32 @@ export function SubscriptionPanel({
         return;
       }
 
+      if (gwOrder.provider === 'paytm') {
+        if (!gwOrder.paymentSessionId || !gwOrder.keyId) {
+          throw new Error('Paytm transaction token missing on server.');
+        }
+        await openPaytmCheckoutModal({
+          mid: gwOrder.keyId,
+          environment: gwOrder.environment || 'sandbox',
+          orderId: gwOrder.gatewayOrderId,
+          txnToken: gwOrder.paymentSessionId,
+          amountInr: gwOrder.amountInr,
+          onComplete: async () => {
+            await apiFetch('/subscriptions/me/gateway/verify', {
+              method: 'POST',
+              token,
+              body: JSON.stringify({
+                gatewayOrderId: gwOrder.gatewayOrderId,
+              }),
+            });
+            setPayMsg('Subscription renewed for 30 days via Paytm PG!');
+            onReload();
+          },
+          onDismiss: () => setBusy(false),
+        });
+        return;
+      }
+
       if (gwOrder.provider === 'cashfree') {
         if (!gwOrder.paymentSessionId) {
           throw new Error('Cashfree payment session missing on server.');
@@ -964,7 +1001,7 @@ export function SubscriptionPanel({
       });
       setSimOrderId(null);
       setPayMsg(
-        `Subscription activated for 30 days (${simProvider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Test Simulator).`,
+        `Subscription activated for 30 days (${getGatewayLabel(simProvider)} Test Simulator).`,
       );
       onReload();
     } catch (err) {
@@ -1038,9 +1075,7 @@ export function SubscriptionPanel({
             <div>
               <p className="text-xs font-bold text-slate-900">
                 Automatic Online Payment (
-                {details?.gatewayStatus?.provider === 'razorpay'
-                  ? 'Razorpay'
-                  : 'Cashfree'}{' '}
+                {getGatewayLabel(details?.gatewayStatus?.provider)}{' '}
                 — UPI / Card / Netbanking)
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600">
@@ -1049,7 +1084,7 @@ export function SubscriptionPanel({
                   {details?.gatewayStatus?.mode || 'checking'}
                 </strong>
                 {!details?.gatewayStatus?.available &&
-                  ' — Ask Platform Admin to configure Cashfree keys or enable Test Simulator.'}
+                  ' — Ask Platform Admin to configure gateway keys or enable Test Simulator.'}
               </p>
             </div>
             <button
@@ -1060,14 +1095,14 @@ export function SubscriptionPanel({
             >
               {busy
                 ? 'Opening Checkout...'
-                : `Pay ₹199 Now via ${details?.gatewayStatus?.provider === 'razorpay' ? 'Razorpay' : 'Cashfree'}`}
+                : `Pay ₹199 Now via ${getGatewayLabel(details?.gatewayStatus?.provider)}`}
             </button>
           </div>
 
           {simOrderId && (
             <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
               <p className="font-bold">
-                {simProvider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Test Simulator (Order: {simOrderId})
+                {getGatewayLabel(simProvider)} Test Simulator (Order: {simOrderId})
               </p>
               <p>
                 Gateway keys are not set; confirm below to verify HMAC signature and activate 30 days.

@@ -80,7 +80,7 @@ export class PaymentsService {
       throw new NotFoundException('Order not found for this tracking link.');
     }
     const order = res.rows[0];
-    if (!['razorpay', 'cashfree', 'phonepe'].includes(order.payment_method)) {
+    if (!['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(order.payment_method)) {
       throw new BadRequestException('Order is not configured for online gateway payment.');
     }
     if (order.payment_status === 'verified') {
@@ -147,7 +147,9 @@ export class PaymentsService {
         ? 'cf_pay_sim_'
         : gatewayOrderId.startsWith('pp_ord_sim_') || gwStatus.provider === 'phonepe'
           ? 'pp_pay_sim_'
-          : 'pay_sim_';
+          : gatewayOrderId.startsWith('ptm_ord_sim_') || gwStatus.provider === 'paytm'
+            ? 'ptm_pay_sim_'
+            : 'pay_sim_';
     const gatewayPaymentId = `${prefix}${crypto.randomBytes(8).toString('hex')}`;
     const signature = this.gateway.signSimulatedCheckout(
       gatewayOrderId,
@@ -193,7 +195,7 @@ export class PaymentsService {
       throw new NotFoundException('Order not found for this tracking link.');
     }
     const order = res.rows[0];
-    if (!['razorpay', 'cashfree', 'phonepe'].includes(order.payment_method)) {
+    if (!['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(order.payment_method)) {
       throw new BadRequestException('Order is not configured for online gateway payment.');
     }
     if (order.payment_status === 'verified') {
@@ -250,7 +252,9 @@ export class PaymentsService {
         ? 'Cashfree'
         : params.provider === 'phonepe'
           ? 'PhonePe'
-          : 'Razorpay';
+          : params.provider === 'paytm'
+            ? 'Paytm'
+            : 'Razorpay';
     await this.db.withTransaction(async (client) => {
       await client.query(
         `UPDATE payments
@@ -337,7 +341,9 @@ export class PaymentsService {
             ? 'payment.cashfree_verified'
             : params.provider === 'phonepe'
               ? 'payment.phonepe_verified'
-              : 'payment.razorpay_verified',
+              : params.provider === 'paytm'
+                ? 'payment.paytm_verified'
+                : 'payment.razorpay_verified',
         resourceType: 'order',
         resourceId: params.orderId,
         metadata: {
@@ -384,7 +390,7 @@ export class PaymentsService {
     }
     const row = res.rows[0];
     if (
-      !['razorpay', 'cashfree', 'phonepe'].includes(row.payment_method) ||
+      !['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(row.payment_method) ||
       !row.gateway_payment_id
     ) {
       throw new BadRequestException(
@@ -396,7 +402,9 @@ export class PaymentsService {
         ? 'Cashfree'
         : row.payment_method === 'phonepe'
           ? 'PhonePe'
-          : 'Razorpay';
+          : row.payment_method === 'paytm'
+            ? 'Paytm'
+            : 'Razorpay';
     if (row.gateway_refund_id) {
       return {
         refundId: row.gateway_refund_id,
@@ -415,7 +423,9 @@ export class PaymentsService {
           ? 'cashfree'
           : row.payment_method === 'phonepe'
             ? 'phonepe'
-            : 'razorpay',
+            : row.payment_method === 'paytm'
+              ? 'paytm'
+              : 'razorpay',
       notes: {
         orderId: params.orderId,
         orderCode: row.order_code,
@@ -475,7 +485,7 @@ export class PaymentsService {
     }
     const order = res.rows[0];
     if (
-      ['razorpay', 'cashfree'].includes(order.payment_method) &&
+      ['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(order.payment_method) &&
       order.payment_status === 'verified'
     ) {
       const refunded = await this.issueAutomaticRazorpayRefund({
@@ -918,6 +928,152 @@ export class PaymentsService {
             gatewayPaymentId,
             signature: null,
             provider: 'phonepe',
+            source: 'webhook',
+          });
+        }
+      }
+    }
+
+    return { ok: true, eventId, eventType };
+  }
+
+  async handlePaytmWebhook(body: Record<string, unknown>) {
+    const payloadBody = (body.body as Record<string, unknown>) || body;
+    const gatewayOrderId = String(
+      payloadBody.orderId || payloadBody.ORDERID || '',
+    );
+    const gatewayPaymentId = String(
+      payloadBody.txnId || payloadBody.TXNID || '',
+    );
+    const statusStr = String(
+      (payloadBody.resultInfo as { resultStatus?: string })?.resultStatus ||
+        payloadBody.STATUS ||
+        '',
+    );
+
+    let webhookShopId: string | undefined;
+    if (gatewayOrderId) {
+      const lookup = await this.db.query<{ shop_id: string }>(
+        `SELECT o.shop_id
+         FROM payments p
+         JOIN orders o ON o.id = p.order_id
+         WHERE p.gateway_order_id = $1
+         LIMIT 1`,
+        [gatewayOrderId],
+      );
+      webhookShopId = lookup.rows[0]?.shop_id;
+    }
+
+    if (!(await this.gateway.verifyPaytmWebhookChecksum(body, webhookShopId))) {
+      throw new ForbiddenException('Invalid Paytm webhook checksum.');
+    }
+
+    const eventType = statusStr || 'PAYTM_WEBHOOK';
+    const eventId = `ptm:${eventType}:${gatewayPaymentId || gatewayOrderId || crypto.randomBytes(6).toString('hex')}`;
+
+    const ins = await this.db.query(
+      `INSERT INTO payment_gateway_events (provider, event_id, event_type, payload)
+       VALUES ('paytm', $1, $2, $3::jsonb)
+       ON CONFLICT (event_id) DO NOTHING
+       RETURNING id`,
+      [eventId, eventType, JSON.stringify(body)],
+    );
+    if (ins.rowCount === 0) {
+      return { ok: true, duplicate: true };
+    }
+
+    if (statusStr === 'TXN_SUCCESS' && gatewayOrderId && gatewayPaymentId) {
+      const extendInfo = (payloadBody.extendInfo as Record<string, string>) || {};
+      const udf1 = extendInfo.udf1 || String(payloadBody.UDF_1 || '');
+      const udf2 = extendInfo.udf2 || String(payloadBody.UDF_2 || '');
+
+      if (udf1 === 'shop_subscription' && udf2) {
+        const subRes = await this.db.query<{
+          id: string;
+          current_period_end: string | null;
+          monthly_price_inr: string;
+        }>(
+          `SELECT id, current_period_end, monthly_price_inr FROM subscriptions WHERE shop_id = $1`,
+          [udf2],
+        );
+        if (subRes.rowCount && subRes.rowCount > 0) {
+          const existingPay = await this.db.query(
+            `SELECT 1 FROM subscription_payments WHERE gateway_payment_id = $1`,
+            [gatewayPaymentId],
+          );
+          if (!existingPay.rowCount || existingPay.rowCount === 0) {
+            const sub = subRes.rows[0];
+            const amountInr = Number(sub.monthly_price_inr || 199);
+            const startFrom =
+              sub.current_period_end && new Date(sub.current_period_end) > new Date()
+                ? new Date(sub.current_period_end)
+                : new Date();
+            const periodEnd = new Date(startFrom);
+            periodEnd.setDate(periodEnd.getDate() + 30);
+
+            await this.db.withTransaction(async (client) => {
+              await client.query(
+                `UPDATE subscriptions
+                 SET status = 'active',
+                     current_period_start = $2,
+                     current_period_end = $3,
+                     grace_ends_at = NULL,
+                     updated_at = NOW()
+                 WHERE id = $1`,
+                [sub.id, startFrom.toISOString(), periodEnd.toISOString()],
+              );
+              await client.query(
+                `INSERT INTO subscription_payments (
+                  subscription_id, shop_id, amount_inr, status, payment_reference,
+                  provider_name, gateway_order_id, gateway_payment_id, period_start, period_end
+                ) VALUES ($1, $2, $3, 'paid', $4, 'paytm', $5, $4, $6, $7)`,
+                [
+                  sub.id,
+                  udf2,
+                  amountInr,
+                  gatewayPaymentId,
+                  gatewayOrderId,
+                  startFrom.toISOString(),
+                  periodEnd.toISOString(),
+                ],
+              );
+              await client.query(
+                `UPDATE shops SET status = 'active', updated_at = NOW() WHERE id = $1 AND status = 'suspended'`,
+                [udf2],
+              );
+            });
+          }
+        }
+      } else {
+        const ordRes = await this.db.query<{
+          id: string;
+          order_code: string;
+          shop_id: string;
+          acceptance_mode: string;
+          status: string;
+          payment_status: string;
+          total_amount: string;
+        }>(
+          `SELECT o.id, o.order_code, o.shop_id, s.acceptance_mode, o.status, o.payment_status, o.total_amount
+           FROM payments p
+           JOIN orders o ON o.id = p.order_id
+           JOIN shops s ON s.id = o.shop_id
+           WHERE p.gateway_order_id = $1`,
+          [gatewayOrderId],
+        );
+        if (ordRes.rowCount && ordRes.rowCount > 0 && ordRes.rows[0].payment_status !== 'verified') {
+          const ord = ordRes.rows[0];
+          await this.markOrderRazorpayVerified({
+            orderId: ord.id,
+            orderCode: ord.order_code,
+            shopId: ord.shop_id,
+            acceptanceMode: ord.acceptance_mode,
+            orderStatus: ord.status,
+            totalAmount: Number(ord.total_amount),
+            gatewayOrderId,
+            gatewayPaymentId,
+            signature: null,
+            provider: 'paytm',
             source: 'webhook',
           });
         }

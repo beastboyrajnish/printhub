@@ -84,7 +84,7 @@ export function UpiAppButtons({
         Pay {amountLabel} via App or Manual UPI
       </p>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2">
         <a
           href={links.gpay}
           className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 shadow-sm hover:border-blue-400 hover:bg-blue-50"

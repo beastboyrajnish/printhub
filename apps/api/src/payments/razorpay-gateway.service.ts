@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { GatewayEnvironment, GatewayProvider } from '@printhub/shared';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const PaytmChecksum = require('paytmchecksum') as typeof import('paytmchecksum');
 import { getEnvConfig } from '../common/config/env';
 import { DatabaseService } from '../database/database.service';
 import { CryptoService } from '../security/crypto.service';
@@ -84,6 +86,7 @@ export class RazorpayGatewayService {
   private normalizeProvider(val?: string | null): GatewayProvider {
     if (val === 'razorpay') return 'razorpay';
     if (val === 'phonepe') return 'phonepe';
+    if (val === 'paytm') return 'paytm';
     return 'cashfree';
   }
 
@@ -107,6 +110,17 @@ export class RazorpayGatewayService {
     return environment === 'production'
       ? 'https://api.phonepe.com/apis/pg'
       : 'https://api-preprod.phonepe.com/apis/pg-sandbox';
+  }
+
+  private getPaytmBaseUrl(environment: GatewayEnvironment): string {
+    return environment === 'production'
+      ? 'https://securegw.paytm.in'
+      : 'https://securegw-stage.paytm.in';
+  }
+
+  private getPaytmWebsite(environment: GatewayEnvironment): string {
+    if (this.env.paytmWebsite) return this.env.paytmWebsite;
+    return environment === 'production' ? 'DEFAULT' : 'WEBSTAGING';
   }
 
   private async getPhonePeAccessToken(
@@ -166,7 +180,11 @@ export class RazorpayGatewayService {
     environment: GatewayEnvironment,
     keyId: string,
   ): RazorpayGatewayMode {
-    if (provider === 'cashfree' || provider === 'phonepe') {
+    if (
+      provider === 'cashfree' ||
+      provider === 'phonepe' ||
+      provider === 'paytm'
+    ) {
       return environment === 'production' ? 'live' : 'test_key';
     }
     return keyId.startsWith('rzp_test_') ? 'test_key' : 'live';
@@ -265,7 +283,9 @@ export class RazorpayGatewayService {
           mode: this.getModeForCreds(shopProvider, shopEnv, shopRow.key_id),
           source: 'shop',
           keyId: shopRow.key_id,
-          webhookConfigured: Boolean(shopWebhook || shopProvider === 'cashfree'),
+          webhookConfigured: Boolean(
+            shopWebhook || shopProvider === 'cashfree' || shopProvider === 'paytm',
+          ),
           simulatorEnabled: Boolean(shopRow.simulator_enabled),
           supportsAutomaticVerification: true,
           supportsAutomaticRefund: true,
@@ -302,7 +322,9 @@ export class RazorpayGatewayService {
           mode: 'unconfigured',
           source: 'platform',
           keyId: platformRow.key_id || null,
-          webhookConfigured: Boolean(platformWebhook || platformProvider === 'cashfree'),
+          webhookConfigured: Boolean(
+            platformWebhook || platformProvider === 'cashfree' || platformProvider === 'paytm',
+          ),
           simulatorEnabled: Boolean(platformRow.simulator_enabled),
           supportsAutomaticVerification: false,
           supportsAutomaticRefund: false,
@@ -321,7 +343,9 @@ export class RazorpayGatewayService {
           mode: this.getModeForCreds(platformProvider, platformEnv, platformRow.key_id),
           source: 'platform',
           keyId: platformRow.key_id,
-          webhookConfigured: Boolean(platformWebhook || platformProvider === 'cashfree'),
+          webhookConfigured: Boolean(
+            platformWebhook || platformProvider === 'cashfree' || platformProvider === 'paytm',
+          ),
           simulatorEnabled: Boolean(platformRow.simulator_enabled),
           supportsAutomaticVerification: true,
           supportsAutomaticRefund: true,
@@ -371,6 +395,27 @@ export class RazorpayGatewayService {
         },
         keySecret: this.env.phonepeClientSecret,
         webhookSecret: this.env.phonepeWebhookSecret,
+      };
+    }
+
+    if (this.env.paytmMid && this.env.paytmMerchantKey) {
+      return {
+        status: {
+          provider: 'paytm',
+          environment: this.env.paytmEnvironment,
+          configured: true,
+          available: true,
+          isEnabled: true,
+          mode: this.env.paytmEnvironment === 'production' ? 'live' : 'test_key',
+          source: 'env',
+          keyId: this.env.paytmMid,
+          webhookConfigured: true,
+          simulatorEnabled: false,
+          supportsAutomaticVerification: true,
+          supportsAutomaticRefund: true,
+        },
+        keySecret: this.env.paytmMerchantKey,
+        webhookSecret: this.env.paytmMerchantKey,
       };
     }
 
@@ -531,6 +576,11 @@ export class RazorpayGatewayService {
             'PhonePe Client ID looks too short. Copy Client ID from PhonePe Business Developer Settings.',
           );
         }
+        if (nextProvider === 'paytm' && cleanId.length < 6) {
+          throw new BadRequestException(
+            'Paytm Merchant ID (MID) looks too short. Copy MID from Paytm Business Dashboard -> Developer Settings.',
+          );
+        }
         nextKeyId = cleanId;
       }
 
@@ -648,8 +698,67 @@ export class RazorpayGatewayService {
           ? 'Enter both Cashfree App ID and Secret Key to test live connection.'
           : provider === 'phonepe'
             ? 'Enter both PhonePe Client ID and Client Secret to test live connection.'
-            : 'Enter both Razorpay Key ID and Key Secret to test live connection.',
+            : provider === 'paytm'
+              ? 'Enter both Paytm Merchant ID (MID) and Merchant Key to test live connection.'
+              : 'Enter both Razorpay Key ID and Key Secret to test live connection.',
       );
+    }
+
+    if (provider === 'paytm') {
+      const bodyPayload = {
+        mid: keyId,
+        orderId: `PRINTHUB_PROBE_${Date.now()}`,
+      };
+      const signature = await PaytmChecksum.generateSignature(
+        JSON.stringify(bodyPayload),
+        keySecret,
+      );
+      const res = await fetch(
+        `${this.getPaytmBaseUrl(environment)}/v3/order/status`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            body: bodyPayload,
+            head: { signature },
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        body?: {
+          resultInfo?: {
+            resultStatus?: string;
+            resultCode?: string;
+            resultMsg?: string;
+          };
+        };
+      };
+      const info = data.body?.resultInfo;
+      const resultMsg = info?.resultMsg || '';
+      const resultCode = String(info?.resultCode || '');
+      if (
+        res.status === 401 ||
+        res.status === 403 ||
+        ['2005', '308', '325', '401', '501'].includes(resultCode) ||
+        /invalid\s*(mid|checksum|signature|merchant)|unauthorized/i.test(resultMsg)
+      ) {
+        throw new BadRequestException(
+          resultMsg || `Paytm rejected MID / Merchant Key (HTTP ${res.status}).`,
+        );
+      }
+      if (!res.ok) {
+        throw new BadRequestException(
+          resultMsg || `Paytm API check failed (HTTP ${res.status}).`,
+        );
+      }
+      const mode: RazorpayGatewayMode =
+        environment === 'production' ? 'live' : 'test_key';
+      return {
+        ok: true,
+        provider: 'paytm',
+        mode,
+        message: `Connected cleanly to Paytm PG (${environment === 'production' ? 'Production Live' : 'Staging Sandbox'}).`,
+      };
     }
 
     if (provider === 'phonepe') {
@@ -787,6 +896,20 @@ export class RazorpayGatewayService {
           source: status.source,
         };
       }
+      if (status.provider === 'paytm') {
+        return {
+          provider: 'paytm',
+          environment: status.environment,
+          gatewayOrderId: `ptm_ord_sim_${hex}`,
+          paymentSessionId: `ptm_txn_sim_${hex}`,
+          amountPaise,
+          currency: 'INR',
+          keyId: 'ptm_test_simulator',
+          isSimulated: true,
+          mode: 'simulator',
+          source: status.source,
+        };
+      }
       return {
         provider: 'razorpay',
         environment: status.environment,
@@ -796,6 +919,89 @@ export class RazorpayGatewayService {
         keyId: 'rzp_test_simulator',
         isSimulated: true,
         mode: 'simulator',
+        source: status.source,
+      };
+    }
+
+    if (status.provider === 'paytm') {
+      const safeReceipt = params.receipt.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24);
+      const ptmOrderId = `ptm_${safeReceipt}_${Date.now().toString(36)}`.slice(0, 48);
+      const digitsPhone = (params.customerPhone || '').replace(/\D/g, '').slice(-10);
+      const customerId = `cust_${crypto
+        .createHash('md5')
+        .update(params.receipt)
+        .digest('hex')
+        .slice(0, 14)}`;
+      const amountValue = Number(Math.max(1, params.amountInr).toFixed(2)).toFixed(2);
+      const baseUrl = this.getPaytmBaseUrl(status.environment);
+      const callbackUrl = `${baseUrl}/theia/paytmCallback?ORDER_ID=${encodeURIComponent(ptmOrderId)}`;
+
+      const bodyPayload: Record<string, unknown> = {
+        requestType: 'Payment',
+        mid: status.keyId,
+        websiteName: this.getPaytmWebsite(status.environment),
+        orderId: ptmOrderId,
+        callbackUrl,
+        txnAmount: {
+          value: amountValue,
+          currency: 'INR',
+        },
+        userInfo: {
+          custId: customerId,
+          ...(digitsPhone.length === 10 ? { mobile: digitsPhone } : {}),
+          ...(params.customerEmail ? { email: params.customerEmail } : {}),
+        },
+        extendInfo: {
+          udf1: params.notes?.kind || 'customer_order',
+          udf2: params.notes?.shopId || params.shopId || '',
+          udf3: params.notes?.orderId || params.receipt,
+        },
+      };
+
+      const signature = await PaytmChecksum.generateSignature(
+        JSON.stringify(bodyPayload),
+        keySecret,
+      );
+
+      const res = await fetch(
+        `${baseUrl}/theia/api/v1/initiateTransaction?mid=${encodeURIComponent(status.keyId)}&orderId=${encodeURIComponent(ptmOrderId)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            body: bodyPayload,
+            head: { signature },
+          }),
+        },
+      );
+
+      const data = (await res.json().catch(() => ({}))) as {
+        body?: {
+          txnToken?: string;
+          resultInfo?: { resultStatus?: string; resultMsg?: string };
+        };
+      };
+
+      if (!res.ok || !data.body?.txnToken) {
+        this.logger.error(
+          `Paytm createOrder failed (${res.status}): ${JSON.stringify(data)}`,
+        );
+        throw new ServiceUnavailableException(
+          data.body?.resultInfo?.resultMsg ||
+            'Failed to initiate Paytm PG checkout order.',
+        );
+      }
+
+      return {
+        provider: 'paytm',
+        environment: status.environment,
+        gatewayOrderId: ptmOrderId,
+        paymentSessionId: data.body.txnToken,
+        amountPaise,
+        currency: 'INR',
+        keyId: status.keyId,
+        isSimulated: false,
+        mode: status.mode,
         source: status.source,
       };
     }
@@ -1007,7 +1213,8 @@ export class RazorpayGatewayService {
     const isSimOrder =
       params.gatewayOrderId.startsWith('order_sim_') ||
       params.gatewayOrderId.startsWith('cf_ord_sim_') ||
-      params.gatewayOrderId.startsWith('pp_ord_sim_');
+      params.gatewayOrderId.startsWith('pp_ord_sim_') ||
+      params.gatewayOrderId.startsWith('ptm_ord_sim_');
     const resolved = await this.resolveCredentials(params.shopId);
 
     if (isSimOrder) {
@@ -1015,7 +1222,9 @@ export class RazorpayGatewayService {
         ? 'cashfree'
         : params.gatewayOrderId.startsWith('pp_ord_sim_')
           ? 'phonepe'
-          : 'razorpay';
+          : params.gatewayOrderId.startsWith('ptm_ord_sim_')
+            ? 'paytm'
+            : 'razorpay';
       if (!resolved.status.available && !this.env.razorpaySimulatedCheckout) {
         return { ok: false, provider, gatewayPaymentId: '', isSimulated: true };
       }
@@ -1034,6 +1243,62 @@ export class RazorpayGatewayService {
         provider,
         gatewayPaymentId: params.gatewayPaymentId,
         isSimulated: true,
+      };
+    }
+
+    const usePaytm =
+      resolved.status.provider === 'paytm' ||
+      params.gatewayOrderId.startsWith('ptm_');
+
+    if (usePaytm) {
+      if (!resolved.status.keyId || !resolved.keySecret) {
+        return { ok: false, provider: 'paytm', gatewayPaymentId: '', isSimulated: false };
+      }
+      const bodyPayload = {
+        mid: resolved.status.keyId,
+        orderId: params.gatewayOrderId,
+      };
+      const signature = await PaytmChecksum.generateSignature(
+        JSON.stringify(bodyPayload),
+        resolved.keySecret,
+      );
+      const res = await fetch(
+        `${this.getPaytmBaseUrl(resolved.status.environment)}/v3/order/status`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            body: bodyPayload,
+            head: { signature },
+          }),
+        },
+      );
+      if (!res.ok) {
+        return { ok: false, provider: 'paytm', gatewayPaymentId: '', isSimulated: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        body?: {
+          txnId?: string;
+          txnAmount?: string;
+          resultInfo?: { resultStatus?: string };
+        };
+      };
+      const txnAmount = Number(data.body?.txnAmount || 0);
+      const amountOk =
+        params.expectedAmountInr === undefined ||
+        txnAmount + 0.01 >= params.expectedAmountInr;
+      if (
+        data.body?.resultInfo?.resultStatus !== 'TXN_SUCCESS' ||
+        !data.body?.txnId ||
+        !amountOk
+      ) {
+        return { ok: false, provider: 'paytm', gatewayPaymentId: '', isSimulated: false };
+      }
+      return {
+        ok: true,
+        provider: 'paytm',
+        gatewayPaymentId: String(data.body.txnId),
+        isSimulated: false,
       };
     }
 
@@ -1241,6 +1506,44 @@ export class RazorpayGatewayService {
     return crypto.timingSafeEqual(a, b);
   }
 
+  async verifyPaytmWebhookChecksum(
+    payload: Record<string, unknown>,
+    shopId?: string,
+  ): Promise<boolean> {
+    const resolved = await this.resolveCredentials(shopId);
+    const merchantKey = resolved.keySecret || resolved.webhookSecret;
+    if (!merchantKey) return false;
+
+    const head = (payload.head as Record<string, unknown>) || {};
+    const bodyObj = (payload.body as Record<string, unknown>) || null;
+    const checksum =
+      typeof payload.CHECKSUMHASH === 'string'
+        ? payload.CHECKSUMHASH
+        : typeof head.signature === 'string'
+          ? head.signature
+          : '';
+    if (!checksum) return false;
+
+    if (bodyObj) {
+      return Boolean(
+        await PaytmChecksum.verifySignature(
+          JSON.stringify(bodyObj),
+          merchantKey,
+          checksum,
+        ),
+      );
+    }
+
+    const flatParams: Record<string, string> = {};
+    for (const [k, v] of Object.entries(payload)) {
+      if (k === 'CHECKSUMHASH' || v === undefined || v === null) continue;
+      flatParams[k] = typeof v === 'string' ? v : JSON.stringify(v);
+    }
+    return Boolean(
+      await PaytmChecksum.verifySignature(flatParams, merchantKey, checksum),
+    );
+  }
+
   async createRefund(params: {
     gatewayOrderId?: string;
     gatewayPaymentId: string;
@@ -1256,7 +1559,8 @@ export class RazorpayGatewayService {
     if (
       params.gatewayPaymentId.startsWith('pay_sim_') ||
       params.gatewayPaymentId.startsWith('cf_pay_sim_') ||
-      params.gatewayPaymentId.startsWith('pp_pay_sim_')
+      params.gatewayPaymentId.startsWith('pp_pay_sim_') ||
+      params.gatewayPaymentId.startsWith('ptm_pay_sim_')
     ) {
       return {
         refundId: `rfnd_sim_${crypto.randomBytes(6).toString('hex')}`,
@@ -1266,6 +1570,64 @@ export class RazorpayGatewayService {
     }
 
     const resolved = await this.resolveCredentials(params.shopId);
+    const isPaytm =
+      params.providerHint === 'paytm' ||
+      params.gatewayOrderId?.startsWith('ptm_') ||
+      resolved.status.provider === 'paytm';
+
+    if (isPaytm) {
+      if (!resolved.status.keyId || !resolved.keySecret || !params.gatewayOrderId) {
+        throw new ServiceUnavailableException(
+          'Paytm MID, Merchant Key, and order ID are required for automatic refund.',
+        );
+      }
+      const refId = `ptm_rfnd_${crypto.randomBytes(6).toString('hex')}`;
+      const bodyPayload = {
+        mid: resolved.status.keyId,
+        txnType: 'REFUND',
+        orderId: params.gatewayOrderId,
+        txnId: params.gatewayPaymentId,
+        refId,
+        refundAmount: Number(Math.max(1, params.amountInr).toFixed(2)).toFixed(2),
+      };
+      const signature = await PaytmChecksum.generateSignature(
+        JSON.stringify(bodyPayload),
+        resolved.keySecret,
+      );
+      const res = await fetch(
+        `${this.getPaytmBaseUrl(resolved.status.environment)}/refund/apply`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            body: bodyPayload,
+            head: { signature },
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        body?: {
+          refundId?: string;
+          refId?: string;
+          resultInfo?: { resultStatus?: string; resultMsg?: string };
+        };
+      };
+      const rStatus = data.body?.resultInfo?.resultStatus;
+      if (!res.ok || (rStatus !== 'PENDING' && rStatus !== 'TXN_SUCCESS')) {
+        this.logger.error(
+          `Paytm refund failed (${res.status}): ${JSON.stringify(data)}`,
+        );
+        throw new ServiceUnavailableException(
+          data.body?.resultInfo?.resultMsg || 'Paytm automatic refund failed.',
+        );
+      }
+      return {
+        refundId: String(data.body?.refundId || data.body?.refId || refId),
+        status: rStatus === 'TXN_SUCCESS' ? 'processed' : 'pending',
+        isSimulated: false,
+      };
+    }
+
     const isPhonePe =
       params.providerHint === 'phonepe' ||
       params.gatewayOrderId?.startsWith('pp_') ||

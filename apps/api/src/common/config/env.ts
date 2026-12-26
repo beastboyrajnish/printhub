@@ -46,6 +46,10 @@ export interface AppEnvConfig {
   phonepeClientVersion: string;
   phonepeWebhookSecret?: string;
   phonepeEnvironment: 'sandbox' | 'production';
+  paytmMid?: string;
+  paytmMerchantKey?: string;
+  paytmWebsite?: string;
+  paytmEnvironment: 'sandbox' | 'production';
 }
 
 export function getEnvConfig(): AppEnvConfig {
@@ -119,5 +123,10 @@ export function getEnvConfig(): AppEnvConfig {
     phonepeWebhookSecret: process.env.PHONEPE_WEBHOOK_SECRET?.trim() || undefined,
     phonepeEnvironment:
       process.env.PHONEPE_ENV === 'production' ? 'production' : 'sandbox',
+    paytmMid: process.env.PAYTM_MID?.trim() || undefined,
+    paytmMerchantKey: process.env.PAYTM_MERCHANT_KEY?.trim() || undefined,
+    paytmWebsite: process.env.PAYTM_WEBSITE?.trim() || undefined,
+    paytmEnvironment:
+      process.env.PAYTM_ENV === 'production' ? 'production' : 'sandbox',
   };
 }

@@ -123,7 +123,9 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
         ? 'cf_pay_sim_'
         : gatewayOrderId.startsWith('pp_ord_sim_') || gwStatus.provider === 'phonepe'
           ? 'pp_pay_sim_'
-          : 'pay_sim_';
+          : gatewayOrderId.startsWith('ptm_ord_sim_') || gwStatus.provider === 'paytm'
+            ? 'ptm_pay_sim_'
+            : 'pay_sim_';
     const gatewayPaymentId = `${prefix}${crypto.randomBytes(8).toString('hex')}`;
     const signature = this.gateway.signSimulatedCheckout(
       gatewayOrderId,

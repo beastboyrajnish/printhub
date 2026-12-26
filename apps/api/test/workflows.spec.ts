@@ -1338,5 +1338,105 @@ describe('Print Hub Complete End-to-End Workflows', () => {
           });
       }
     });
+
+    it('supports Paytm PG (Admin & Shop config, subscription, customer checkout, auto-refund & webhook)', async () => {
+      try {
+        await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            provider: 'paytm',
+            environment: 'sandbox',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          })
+          .expect(200);
+
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            provider: 'paytm',
+            environment: 'sandbox',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          })
+          .expect(200);
+
+        const pubShop = await request(app.getHttpServer())
+          .get('/shops/public/campus-copy-center')
+          .expect(200);
+        expect(pubShop.body.gateway.provider).toBe('paytm');
+        expect(pubShop.body.gateway.available).toBe(true);
+
+        const ordRes = await request(app.getHttpServer())
+          .post('/orders/shop/campus-copy-center')
+          .attach('document', samplePng, {
+            filename: 'paytm-order.png',
+            contentType: 'image/png',
+          })
+          .field(
+            'payload',
+            JSON.stringify({
+              customerLabel: 'Paytm Customer',
+              templateType: 'normal',
+              copies: 1,
+              paperSize: 'A4',
+              colorMode: 'bw',
+              duplex: 'single',
+              paymentMethod: 'paytm',
+            }),
+          )
+          .expect(201);
+        expect(ordRes.body.status).toBe('payment_pending');
+
+        const gwCreate = await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/order`)
+          .expect(201);
+        expect(gwCreate.body.provider).toBe('paytm');
+        expect(gwCreate.body.gatewayOrderId).toMatch(/^ptm_ord_sim_/);
+
+        const gwPaid = await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/simulate`)
+          .send({ gatewayOrderId: gwCreate.body.gatewayOrderId })
+          .expect(201);
+        expect(gwPaid.body.paymentStatus).toBe('verified');
+        expect(gwPaid.body.gatewayPaymentId).toMatch(/^ptm_pay_sim_/);
+
+        const rej = await request(app.getHttpServer())
+          .post(`/orders/${ordRes.body.orderId}/reject`)
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({ reason: 'Paper out for Paytm test' })
+          .expect(201);
+        expect(rej.body.status).toBe('rejected');
+        expect(rej.body.refundInstructions).toContain('Paytm');
+
+        await request(app.getHttpServer())
+          .post('/payments/webhook/paytm')
+          .send({ ORDERID: gwCreate.body.gatewayOrderId, CHECKSUMHASH: 'invalid' })
+          .expect(403);
+      } finally {
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            provider: 'cashfree',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
+        await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            provider: 'cashfree',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
+      }
+    });
   });
 });

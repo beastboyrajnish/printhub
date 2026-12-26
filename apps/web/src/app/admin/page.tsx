@@ -19,6 +19,7 @@ import {
 import { ApiError, apiFetch, clearStoredAuth, getStoredAuth } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
 import { StatusBadge } from '@/components/StatusBadge';
+import { GatewayProvider, getGatewayLabel } from '@/lib/razorpay';
 
 type AdminTab =
   | 'overview'
@@ -61,7 +62,7 @@ export default function AdminDashboardPage() {
       simulatorEnabled?: boolean;
     };
     platformGatewayConfig?: {
-      provider?: 'razorpay' | 'cashfree' | 'phonepe';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       isEnabled: boolean;
       simulatorEnabled: boolean;
@@ -78,7 +79,7 @@ export default function AdminDashboardPage() {
     subscriptionPayments: [],
   });
   const [gwForm, setGwForm] = useState<{
-    provider: 'razorpay' | 'cashfree' | 'phonepe';
+    provider: GatewayProvider;
     environment: 'sandbox' | 'production';
     isEnabled: boolean;
     simulatorEnabled: boolean;
@@ -127,7 +128,10 @@ export default function AdminDashboardPage() {
         setGwForm((prev) => ({
           ...prev,
           provider:
-            pg.provider === 'cashfree' || pg.provider === 'phonepe' || pg.provider === 'razorpay'
+            pg.provider === 'cashfree' ||
+            pg.provider === 'phonepe' ||
+            pg.provider === 'paytm' ||
+            pg.provider === 'razorpay'
               ? pg.provider
               : prev.provider,
           environment: pg.environment === 'production' ? 'production' : 'sandbox',
@@ -249,7 +253,7 @@ export default function AdminDashboardPage() {
       });
       setGwForm((f) => ({ ...f, keySecret: '', webhookSecret: '' }));
       setGwMsg(
-        `Platform ${gwForm.provider === 'phonepe' ? 'PhonePe PG' : gwForm.provider === 'razorpay' ? 'Razorpay' : 'Cashfree'} gateway settings saved (secrets AES-256 encrypted).`,
+        `Platform ${getGatewayLabel(gwForm.provider)} gateway settings saved (secrets AES-256 encrypted).`,
       );
       await loadAll(token);
     } catch (err) {
@@ -663,7 +667,7 @@ export default function AdminDashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Automatic Payment Gateway ({gwForm.provider === 'phonepe' ? 'PhonePe PG v2' : gwForm.provider === 'razorpay' ? 'Razorpay' : 'Cashfree'})
+                    Automatic Payment Gateway ({getGatewayLabel(gwForm.provider)})
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-600">
                     Handles Shopkeeper ₹199/mo subscriptions, Customer online orders (GPay, PhonePe, Paytm, UPI, Cards), signed webhooks, and automatic refunds.
@@ -687,7 +691,15 @@ export default function AdminDashboardPage() {
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Cashfree App ID</span>
+                  <span className="text-slate-500">
+                    {paymentsData.gatewayStatus?.provider === 'phonepe'
+                      ? 'PhonePe Client ID'
+                      : paymentsData.gatewayStatus?.provider === 'paytm'
+                        ? 'Paytm MID'
+                        : paymentsData.gatewayStatus?.provider === 'razorpay'
+                          ? 'Razorpay Key ID'
+                          : 'Cashfree App ID'}
+                  </span>
                   <p className="font-mono font-semibold text-slate-900">
                     {paymentsData.gatewayStatus?.keyId || 'Not set'}
                   </p>
@@ -743,13 +755,14 @@ export default function AdminDashboardPage() {
                       onChange={(e) =>
                         setGwForm((f) => ({
                           ...f,
-                          provider: e.target.value as 'razorpay' | 'cashfree' | 'phonepe',
+                          provider: e.target.value as GatewayProvider,
                         }))
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                     >
                       <option value="cashfree">Cashfree PG</option>
                       <option value="phonepe">PhonePe PG v2</option>
+                      <option value="paytm">Paytm PG</option>
                       <option value="razorpay">Razorpay</option>
                     </select>
                   </div>
@@ -775,9 +788,11 @@ export default function AdminDashboardPage() {
                     <label className="block text-xs font-semibold text-slate-700">
                       {gwForm.provider === 'phonepe'
                         ? 'PhonePe Client ID'
-                        : gwForm.provider === 'razorpay'
-                          ? 'Razorpay Key ID'
-                          : 'Cashfree App ID'}
+                        : gwForm.provider === 'paytm'
+                          ? 'Paytm Merchant ID (MID)'
+                          : gwForm.provider === 'razorpay'
+                            ? 'Razorpay Key ID'
+                            : 'Cashfree App ID'}
                     </label>
                     <input
                       type="text"
@@ -788,9 +803,11 @@ export default function AdminDashboardPage() {
                       placeholder={
                         gwForm.provider === 'phonepe'
                           ? 'PhonePe Client ID'
-                          : gwForm.provider === 'razorpay'
-                            ? 'rzp_live_... or rzp_test_...'
-                            : 'Cashfree x-client-id'
+                          : gwForm.provider === 'paytm'
+                            ? 'Paytm MID'
+                            : gwForm.provider === 'razorpay'
+                              ? 'rzp_live_... or rzp_test_...'
+                              : 'Cashfree x-client-id'
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
@@ -799,9 +816,11 @@ export default function AdminDashboardPage() {
                     <label className="block text-xs font-semibold text-slate-700">
                       {gwForm.provider === 'phonepe'
                         ? 'PhonePe Client Secret'
-                        : gwForm.provider === 'razorpay'
-                          ? 'Razorpay Key Secret'
-                          : 'Cashfree Secret Key'}{' '}
+                        : gwForm.provider === 'paytm'
+                          ? 'Paytm Merchant Key'
+                          : gwForm.provider === 'razorpay'
+                            ? 'Razorpay Key Secret'
+                            : 'Cashfree Secret Key'}{' '}
                       {paymentsData.platformGatewayConfig?.hasKeySecret && (
                         <span className="text-emerald-700">(Saved)</span>
                       )}
@@ -824,7 +843,9 @@ export default function AdminDashboardPage() {
                     <label className="block text-xs font-semibold text-slate-700">
                       {gwForm.provider === 'phonepe'
                         ? 'Webhook Auth (user:pass)'
-                        : 'Webhook Secret'}{' '}
+                        : gwForm.provider === 'paytm'
+                          ? 'Webhook Key (Optional)'
+                          : 'Webhook Secret'}{' '}
                       {paymentsData.platformGatewayConfig?.hasWebhookSecret && (
                         <span className="text-emerald-700">(Saved)</span>
                       )}
@@ -838,7 +859,9 @@ export default function AdminDashboardPage() {
                       placeholder={
                         gwForm.provider === 'phonepe'
                           ? 'username:password'
-                          : 'Optional (defaults to Secret Key)'
+                          : gwForm.provider === 'paytm'
+                            ? 'Defaults to Merchant Key'
+                            : 'Optional (defaults to Secret Key)'
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                     />
@@ -985,7 +1008,7 @@ export default function AdminDashboardPage() {
                         </td>
                         <td className="px-4 py-2.5"><StatusBadge value={cp.verification_status} /></td>
                         <td className="px-4 py-2.5">
-                          {((['razorpay', 'cashfree'].includes(cp.payment_method) &&
+                          {((['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(cp.payment_method) &&
                             cp.verification_status === 'verified') ||
                             cp.verification_status === 'refund_pending') && (
                             <button
@@ -993,7 +1016,7 @@ export default function AdminDashboardPage() {
                               onClick={() => triggerAdminRefund(cp.order_id, cp.order_code)}
                               className="rounded border border-purple-200 bg-purple-50 px-2.5 py-1 text-[11px] font-semibold text-purple-700 hover:bg-purple-100"
                             >
-                              {['razorpay', 'cashfree'].includes(cp.payment_method)
+                              {['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(cp.payment_method)
                                 ? 'Auto Refund'
                                 : 'Mark Refunded'}
                             </button>

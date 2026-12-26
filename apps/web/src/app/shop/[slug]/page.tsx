@@ -32,7 +32,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { optimizeImageFileForUpload } from '@/lib/canvasImage';
-import { GatewayStatus } from '@/lib/razorpay';
+import { GatewayStatus, getGatewayLabel } from '@/lib/razorpay';
 import { BrandLogo } from '@/components/BrandLogo';
 import { PdfPreviewCanvas } from '@/components/PdfPreviewCanvas';
 import { ImageCropEditor } from '@/components/ImageCropEditor';
@@ -135,7 +135,9 @@ export default function ShopQrPage({
   const [duplex, setDuplex] = useState<DuplexMode>('single');
   const [customerLabel, setCustomerLabel] = useState('');
   const [customerNote, setCustomerNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'cash' | 'razorpay' | 'cashfree' | 'phonepe'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<
+    'upi' | 'cash' | 'razorpay' | 'cashfree' | 'phonepe' | 'paytm'
+  >('cash');
   const [useAmountLockedQr, setUseAmountLockedQr] = useState(false);
 
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -152,11 +154,12 @@ export default function ShopQrPage({
           setShop(data);
           if (data.gateway?.available) {
             setPaymentMethod(
-              data.gateway.provider === 'cashfree'
-                ? 'cashfree'
-                : data.gateway.provider === 'phonepe'
-                  ? 'phonepe'
-                  : 'razorpay',
+              data.gateway.provider === 'cashfree' ||
+                data.gateway.provider === 'phonepe' ||
+                data.gateway.provider === 'paytm' ||
+                data.gateway.provider === 'razorpay'
+                ? data.gateway.provider
+                : 'cashfree',
             );
           } else if (data.hasUpiQr || data.upiId) {
             setPaymentMethod('upi');
@@ -1217,17 +1220,19 @@ export default function ShopQrPage({
                     disabled={!shop.gateway?.available}
                     onClick={() =>
                       setPaymentMethod(
-                        shop.gateway?.provider === 'cashfree'
-                          ? 'cashfree'
-                          : shop.gateway?.provider === 'phonepe'
-                            ? 'phonepe'
-                            : 'razorpay',
+                        shop.gateway?.provider === 'cashfree' ||
+                          shop.gateway?.provider === 'phonepe' ||
+                          shop.gateway?.provider === 'paytm' ||
+                          shop.gateway?.provider === 'razorpay'
+                          ? shop.gateway.provider
+                          : 'cashfree',
                       )
                     }
                     className={`flex flex-col items-center gap-1 rounded-xl border p-2.5 text-center text-xs font-semibold transition ${
                       paymentMethod === 'razorpay' ||
                       paymentMethod === 'cashfree' ||
-                      paymentMethod === 'phonepe'
+                      paymentMethod === 'phonepe' ||
+                      paymentMethod === 'paytm'
                         ? 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600'
                         : 'border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40'
                     }`}
@@ -1236,13 +1241,15 @@ export default function ShopQrPage({
                     <span>Pay Online</span>
                     <span className="text-[10px] font-normal text-slate-500">
                       {shop.gateway?.mode === 'simulator'
-                        ? `${shop.gateway?.provider === 'cashfree' ? 'Cashfree' : shop.gateway?.provider === 'phonepe' ? 'PhonePe' : 'Razorpay'} Sim`
+                        ? `${getGatewayLabel(shop.gateway?.provider)} Sim`
                         : shop.gateway?.available
-                          ? shop.gateway?.provider === 'cashfree'
-                            ? 'Cashfree UPI/Card'
-                            : shop.gateway?.provider === 'phonepe'
-                              ? 'PhonePe / GPay / UPI'
-                              : 'UPI / Card'
+                          ? shop.gateway?.provider === 'phonepe'
+                            ? 'PhonePe / GPay / UPI'
+                            : shop.gateway?.provider === 'paytm'
+                              ? 'Paytm / GPay / UPI'
+                              : shop.gateway?.provider === 'cashfree'
+                                ? 'Cashfree UPI/Card'
+                                : 'UPI / Card'
                           : 'Off'}
                     </span>
                   </button>
@@ -1281,15 +1288,11 @@ export default function ShopQrPage({
 
                 {paymentMethod === 'razorpay' ||
                 paymentMethod === 'cashfree' ||
-                paymentMethod === 'phonepe' ? (
+                paymentMethod === 'phonepe' ||
+                paymentMethod === 'paytm' ? (
                   <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
                     Automatic verification via{' '}
-                    {shop.gateway?.provider === 'cashfree'
-                      ? 'Cashfree'
-                      : shop.gateway?.provider === 'phonepe'
-                        ? 'PhonePe PG'
-                        : 'Razorpay'}{' '}
-                    (GPay, PhonePe, Paytm, UPI, Cards) for{' '}
+                    {getGatewayLabel(shop.gateway?.provider)} (GPay, PhonePe, Paytm, UPI, Cards) for{' '}
                     <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> — auto-refunded if rejected.
                   </p>
                 ) : paymentMethod === 'upi' ? (

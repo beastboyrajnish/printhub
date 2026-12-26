@@ -55,6 +55,11 @@ export class PaymentsController {
     return this.payments.handlePhonePeWebhook(authorization, body);
   }
 
+  @Post('webhook/paytm')
+  paytmWebhook(@Body() body: Record<string, unknown>) {
+    return this.payments.handlePaytmWebhook(body);
+  }
+
   @Post('track/:token/gateway/order')
   createCustomerGatewayOrder(@Param('token') token: string) {
     return this.payments.createCustomerRazorpayOrder(token);

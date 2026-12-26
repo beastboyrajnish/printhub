@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../security/audit.service';
 import { StorageService } from '../security/storage.service';
+import { GatewayProvider } from '@printhub/shared';
 import { RazorpayGatewayService } from '../payments/razorpay-gateway.service';
 import { PaymentsService } from '../payments/payments.service';
 
@@ -295,7 +296,7 @@ export class AdminService {
   async savePlatformGatewayConfig(
     adminId: string,
     body: {
-      provider?: 'razorpay' | 'cashfree';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
@@ -334,7 +335,7 @@ export class AdminService {
   }
 
   async testPlatformGatewayConnection(body?: {
-    provider?: 'razorpay' | 'cashfree';
+    provider?: GatewayProvider;
     environment?: 'sandbox' | 'production';
     keyId?: string;
     keySecret?: string;

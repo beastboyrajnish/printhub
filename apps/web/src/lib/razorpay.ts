@@ -1,5 +1,19 @@
-export type GatewayProvider = 'razorpay' | 'cashfree' | 'phonepe';
+export type GatewayProvider = 'razorpay' | 'cashfree' | 'phonepe' | 'paytm';
 export type GatewayEnvironment = 'sandbox' | 'production';
+
+export function getGatewayLabel(provider?: GatewayProvider | string | null): string {
+  switch (provider) {
+    case 'phonepe':
+      return 'PhonePe PG';
+    case 'paytm':
+      return 'Paytm PG';
+    case 'razorpay':
+      return 'Razorpay';
+    case 'cashfree':
+    default:
+      return 'Cashfree';
+  }
+}
 
 export interface GatewayStatus {
   provider: GatewayProvider;
@@ -25,11 +39,18 @@ declare global {
         redirectTarget?: '_modal' | '_self' | '_blank';
       }) => Promise<{ error?: { message?: string }; redirect?: boolean; paymentDetails?: unknown }>;
     };
+    Paytm?: {
+      CheckoutJS?: {
+        init: (config: Record<string, unknown>) => Promise<void>;
+        invoke: () => void;
+      };
+    };
   }
 }
 
 let rzpScriptPromise: Promise<void> | null = null;
 let cfScriptPromise: Promise<void> | null = null;
+const paytmScriptPromises = new Map<string, Promise<void>>();
 
 export function loadRazorpayCheckoutScript(): Promise<void> {
   if (typeof window === 'undefined') {
@@ -132,4 +153,79 @@ export async function openCashfreeCheckoutModal(params: {
     throw new Error(result.error.message || 'Cashfree checkout cancelled or failed.');
   }
   await params.onComplete();
+}
+
+export function loadPaytmCheckoutScript(
+  mid: string,
+  environment: GatewayEnvironment,
+): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Paytm requires browser context.'));
+  }
+  const cacheKey = `${environment}:${mid}`;
+  if (window.Paytm?.CheckoutJS && paytmScriptPromises.has(cacheKey)) {
+    return paytmScriptPromises.get(cacheKey)!;
+  }
+  const existing = paytmScriptPromises.get(cacheKey);
+  if (existing) return existing;
+
+  const base =
+    environment === 'production'
+      ? 'https://securegw.paytm.in'
+      : 'https://securegw-stage.paytm.in';
+  const promise = new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.type = 'application/javascript';
+    script.crossOrigin = 'anonymous';
+    script.src = `${base}/merchantpgpci/checkoutjs/merchants/${encodeURIComponent(mid)}.js`;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      paytmScriptPromises.delete(cacheKey);
+      reject(new Error('Unable to load Paytm JS Checkout script.'));
+    };
+    document.body.appendChild(script);
+  });
+  paytmScriptPromises.set(cacheKey, promise);
+  return promise;
+}
+
+export async function openPaytmCheckoutModal(params: {
+  mid: string;
+  environment: GatewayEnvironment;
+  orderId: string;
+  txnToken: string;
+  amountInr: number;
+  onComplete: () => void | Promise<void>;
+  onDismiss?: () => void;
+}): Promise<void> {
+  await loadPaytmCheckoutScript(params.mid, params.environment);
+  if (!window.Paytm?.CheckoutJS) {
+    throw new Error('Paytm CheckoutJS unavailable.');
+  }
+  await window.Paytm.CheckoutJS.init({
+    root: '',
+    flow: 'DEFAULT',
+    data: {
+      orderId: params.orderId,
+      token: params.txnToken,
+      tokenType: 'TXN_TOKEN',
+      amount: params.amountInr.toFixed(2),
+    },
+    handler: {
+      transactionStatus: async (data: Record<string, unknown>) => {
+        if (data?.STATUS === 'TXN_SUCCESS') {
+          await params.onComplete();
+        } else {
+          params.onDismiss?.();
+        }
+      },
+      notifyMerchant: (eventName: string) => {
+        if (eventName === 'APP_CLOSED') {
+          params.onDismiss?.();
+        }
+      },
+    },
+  });
+  window.Paytm.CheckoutJS.invoke();
 }

@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
-import { ShopPricingConfig } from '@printhub/shared';
+import { GatewayProvider, ShopPricingConfig } from '@printhub/shared';
 import { ShopsService } from './shops.service';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -149,7 +149,7 @@ export class ShopsController {
     @CurrentUser() user: JwtUserPayload,
     @Body()
     body: {
-      provider?: 'razorpay' | 'cashfree';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
@@ -169,7 +169,7 @@ export class ShopsController {
     @CurrentUser() user: JwtUserPayload,
     @Body()
     body?: {
-      provider?: 'razorpay' | 'cashfree';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       keyId?: string;
       keySecret?: string;

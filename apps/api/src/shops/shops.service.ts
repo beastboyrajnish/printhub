@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as QRCode from 'qrcode';
-import { ShopPricingConfig } from '@printhub/shared';
+import { GatewayProvider, ShopPricingConfig } from '@printhub/shared';
 import { DatabaseService } from '../database/database.service';
 import { StorageService } from '../security/storage.service';
 import { MalwareScannerService } from '../security/malware-scanner.service';
@@ -647,7 +647,7 @@ export class ShopsService {
     shopId: string,
     actorId: string,
     body: {
-      provider?: 'razorpay' | 'cashfree';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       isEnabled?: boolean;
       simulatorEnabled?: boolean;
@@ -690,7 +690,7 @@ export class ShopsService {
   async testShopGatewayConnection(
     shopId: string,
     body?: {
-      provider?: 'razorpay' | 'cashfree';
+      provider?: GatewayProvider;
       environment?: 'sandbox' | 'production';
       keyId?: string;
       keySecret?: string;
