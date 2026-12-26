@@ -215,18 +215,29 @@ export class ShopsService {
       (!shop.upi_qr_storage_key || Boolean(opts?.exact));
 
     if (shouldGenerateExact) {
-      const params = new URLSearchParams({
-        pa: cleanUpiId,
-        pn: shop.name.slice(0, 60),
-        cu: 'INR',
-      });
+      const cleanName =
+        shop.name
+          .replace(/[^a-zA-Z0-9 ._-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 50) || 'PrintHub Shop';
+      const queryParts = [
+        `pa=${encodeURIComponent(cleanUpiId)}`,
+        `pn=${encodeURIComponent(cleanName)}`,
+        'cu=INR',
+      ];
       if (Number.isFinite(parsedAmount) && parsedAmount > 0) {
-        params.set('am', parsedAmount.toFixed(2));
+        queryParts.push(`am=${parsedAmount.toFixed(2)}`);
       }
-      if (opts?.note?.trim()) {
-        params.set('tn', opts.note.trim().slice(0, 50));
+      const cleanNote = opts?.note
+        ?.replace(/[^a-zA-Z0-9 ._-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 40);
+      if (cleanNote) {
+        queryParts.push(`tn=${encodeURIComponent(cleanNote)}`);
       }
-      const upiUri = `upi://pay?${params.toString()}`;
+      const upiUri = `upi://pay?${queryParts.join('&')}`;
       const buffer = await QRCode.toBuffer(upiUri, {
         width: 380,
         margin: 2,

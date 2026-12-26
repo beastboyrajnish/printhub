@@ -1339,6 +1339,7 @@ export default function ShopQrPage({
                           upiId={shop.upiId}
                           shopName={shop.name}
                           amount={priceSummary.totalAmount}
+                          qrUrl={shop.upiQrUrl}
                         />
                       </div>
                     )}

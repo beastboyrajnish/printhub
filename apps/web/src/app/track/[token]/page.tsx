@@ -613,6 +613,7 @@ export default function TrackOrderPage({
                           shopName={shop.name}
                           amount={order.totalAmount}
                           note={order.orderCode}
+                          qrUrl={shop.upiQrUrl}
                         />
                       )}
 
