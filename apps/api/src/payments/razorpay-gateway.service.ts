@@ -617,6 +617,51 @@ export class RazorpayGatewayService {
     return `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
   }
 
+  async getCashfreeOrder(
+    gatewayOrderId: string,
+    shopId?: string,
+  ): Promise<{
+    exists: boolean;
+    orderId?: string;
+    orderStatus?: string;
+    orderAmount?: number;
+    paymentSessionId?: string;
+  }> {
+    const resolved = await this.resolveCredentials(shopId);
+    if (
+      resolved.status.provider !== 'cashfree' ||
+      !resolved.status.keyId ||
+      !resolved.keySecret
+    ) {
+      return { exists: false };
+    }
+    const url = `${this.getCashfreeBaseUrl(resolved.status.environment)}/orders/${encodeURIComponent(gatewayOrderId)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'x-api-version': CASHFREE_API_VERSION,
+        'x-client-id': resolved.status.keyId,
+        'x-client-secret': resolved.keySecret,
+      },
+    });
+    if (!res.ok) {
+      return { exists: false };
+    }
+    const body = (await res.json().catch(() => ({}))) as {
+      order_id?: string;
+      order_status?: string;
+      order_amount?: number;
+      payment_session_id?: string;
+    };
+    return {
+      exists: Boolean(body.order_id),
+      orderId: body.order_id,
+      orderStatus: body.order_status,
+      orderAmount: body.order_amount,
+      paymentSessionId: body.payment_session_id,
+    };
+  }
+
   async createOrder(params: {
     amountInr: number;
     receipt: string;
@@ -687,6 +732,19 @@ export class RazorpayGatewayService {
         .digest('hex')
         .slice(0, 14)}`;
 
+      const orderMeta: Record<string, string> = {};
+      if (params.returnUrl) {
+        const canSendReturnUrl =
+          status.environment !== 'production' ||
+          params.returnUrl.startsWith('https://');
+        if (canSendReturnUrl) {
+          orderMeta.return_url = params.returnUrl;
+        }
+      }
+      if (this.env.apiPublicUrl.startsWith('https://')) {
+        orderMeta.notify_url = `${this.env.apiPublicUrl.replace(/\/+$/, '')}/payments/webhook/cashfree`;
+      }
+
       const res = await fetch(`${this.getCashfreeBaseUrl(status.environment)}/orders`, {
         method: 'POST',
         headers: {
@@ -707,9 +765,7 @@ export class RazorpayGatewayService {
               ? { customer_name: params.customerName.slice(0, 80) }
               : {}),
           },
-          ...(params.returnUrl
-            ? { order_meta: { return_url: params.returnUrl } }
-            : {}),
+          ...(Object.keys(orderMeta).length > 0 ? { order_meta: orderMeta } : {}),
           ...(params.notes ? { order_tags: params.notes } : {}),
         }),
       });

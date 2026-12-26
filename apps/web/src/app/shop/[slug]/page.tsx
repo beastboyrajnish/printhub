@@ -342,7 +342,13 @@ export default function ShopQrPage({
         },
       );
 
-      router.push(`/track/${created.trackingToken}`);
+      const isOnline =
+        paymentMethod === 'cashfree' || paymentMethod === 'razorpay';
+      router.push(
+        isOnline
+          ? `/track/${created.trackingToken}?pay=1`
+          : `/track/${created.trackingToken}`,
+      );
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'Order submission failed.',
@@ -1224,7 +1230,9 @@ export default function ShopQrPage({
                         ? `${shop.gateway?.provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} Sim`
                         : shop.gateway?.available
                           ? shop.gateway?.provider === 'cashfree'
-                            ? 'Cashfree UPI/Card'
+                            ? shop.gateway?.environment === 'production'
+                              ? 'Cashfree Live'
+                              : 'Cashfree Sandbox'
                             : 'UPI / Card'
                           : 'Off'}
                     </span>

@@ -63,16 +63,20 @@ export class PaymentsService {
       order_code: string;
       shop_id: string;
       shop_name: string;
+      acceptance_mode: string;
       customer_label: string;
       payment_method: string;
       payment_status: string;
       status: string;
       total_amount: string;
+      gateway_order_id: string | null;
     }>(
-      `SELECT o.id, o.order_code, o.shop_id, s.name AS shop_name, o.customer_label,
-              o.payment_method, o.payment_status, o.status, o.total_amount
+      `SELECT o.id, o.order_code, o.shop_id, s.name AS shop_name, s.acceptance_mode,
+              o.customer_label, o.payment_method, o.payment_status, o.status,
+              o.total_amount, p.gateway_order_id
        FROM orders o
        JOIN shops s ON s.id = o.shop_id
+       LEFT JOIN payments p ON p.order_id = o.id
        WHERE o.tracking_token_hash = $1`,
       [tokenHash],
     );
@@ -83,20 +87,104 @@ export class PaymentsService {
     if (!['razorpay', 'cashfree'].includes(order.payment_method)) {
       throw new BadRequestException('Order is not configured for online gateway payment.');
     }
-    if (order.payment_status === 'verified') {
-      throw new BadRequestException('Order payment is already verified.');
-    }
     if (['rejected', 'cancelled', 'expired'].includes(order.status)) {
       throw new BadRequestException('Cannot pay for a closed order.');
     }
 
     const amountInr = Number(order.total_amount);
+    const gwStatus = await this.gateway.getStatus(order.shop_id);
+
+    if (order.payment_status === 'verified') {
+      return {
+        provider: gwStatus.provider,
+        environment: gwStatus.environment,
+        gatewayOrderId: order.gateway_order_id || '',
+        amountPaise: Math.max(100, Math.round(amountInr * 100)),
+        currency: 'INR' as const,
+        keyId: gwStatus.keyId,
+        isSimulated: false,
+        alreadyVerified: true,
+        orderCode: order.order_code,
+        shopName: order.shop_name,
+        customerLabel: order.customer_label,
+      };
+    }
+
+    // Reconcile or reuse an open Cashfree order instead of creating duplicates on retry
+    if (
+      order.gateway_order_id &&
+      order.gateway_order_id.startsWith('cf_') &&
+      !order.gateway_order_id.startsWith('cf_ord_sim_')
+    ) {
+      const existingCheck = await this.gateway.verifyOrderPayment({
+        gatewayOrderId: order.gateway_order_id,
+        expectedAmountInr: amountInr,
+        shopId: order.shop_id,
+      });
+      if (existingCheck.ok && existingCheck.gatewayPaymentId) {
+        await this.markOrderRazorpayVerified({
+          orderId: order.id,
+          orderCode: order.order_code,
+          shopId: order.shop_id,
+          acceptanceMode: order.acceptance_mode,
+          orderStatus: order.status,
+          totalAmount: amountInr,
+          gatewayOrderId: order.gateway_order_id,
+          gatewayPaymentId: existingCheck.gatewayPaymentId,
+          signature: null,
+          provider: existingCheck.provider,
+          source: 'checkout_verify',
+        });
+        return {
+          provider: existingCheck.provider,
+          environment: gwStatus.environment,
+          gatewayOrderId: order.gateway_order_id,
+          amountPaise: Math.max(100, Math.round(amountInr * 100)),
+          currency: 'INR' as const,
+          keyId: gwStatus.keyId,
+          isSimulated: false,
+          alreadyVerified: true,
+          orderCode: order.order_code,
+          shopName: order.shop_name,
+          customerLabel: order.customer_label,
+        };
+      }
+
+      const activeCfOrder = await this.gateway.getCashfreeOrder(
+        order.gateway_order_id,
+        order.shop_id,
+      );
+      if (
+        activeCfOrder.exists &&
+        activeCfOrder.orderStatus === 'ACTIVE' &&
+        activeCfOrder.paymentSessionId &&
+        Math.abs((activeCfOrder.orderAmount ?? amountInr) - amountInr) < 0.01
+      ) {
+        return {
+          provider: 'cashfree' as const,
+          environment: gwStatus.environment,
+          gatewayOrderId: order.gateway_order_id,
+          paymentSessionId: activeCfOrder.paymentSessionId,
+          amountPaise: Math.max(100, Math.round(amountInr * 100)),
+          currency: 'INR' as const,
+          keyId: gwStatus.keyId,
+          isSimulated: false,
+          mode: gwStatus.mode,
+          source: gwStatus.source,
+          orderCode: order.order_code,
+          shopName: order.shop_name,
+          customerLabel: order.customer_label,
+        };
+      }
+    }
+
+    const baseAppUrl = this.env.appPublicUrl.replace(/\/+$/, '');
     const rzOrder = await this.gateway.createOrder({
       amountInr,
       receipt: order.order_code,
       shopId: order.shop_id,
       customerName: order.customer_label,
-      returnUrl: `${this.env.appPublicUrl}/track/${trackingToken}`,
+      returnUrl: `${baseAppUrl}/track/${trackingToken}?cf_order_id={order_id}`,
       notes: {
         kind: 'customer_order',
         orderId: order.id,
@@ -161,7 +249,7 @@ export class PaymentsService {
   async verifyCustomerRazorpayPayment(
     trackingToken: string,
     dto: {
-      gatewayOrderId: string;
+      gatewayOrderId?: string;
       gatewayPaymentId?: string;
       signature?: string;
     },
@@ -197,22 +285,28 @@ export class PaymentsService {
     if (order.payment_status === 'verified') {
       return { ok: true, paymentStatus: 'verified', alreadyVerified: true };
     }
+    const resolvedGatewayOrderId =
+      dto.gatewayOrderId?.trim() || order.gateway_order_id || '';
     if (
       !order.gateway_order_id ||
-      order.gateway_order_id !== dto.gatewayOrderId
+      order.gateway_order_id !== resolvedGatewayOrderId
     ) {
-      throw new BadRequestException('Gateway order ID mismatch.');
+      throw new BadRequestException(
+        'No active payment session found yet. Click Pay Now to launch checkout.',
+      );
     }
 
     const verified = await this.gateway.verifyOrderPayment({
-      gatewayOrderId: dto.gatewayOrderId,
+      gatewayOrderId: resolvedGatewayOrderId,
       gatewayPaymentId: dto.gatewayPaymentId,
       signature: dto.signature,
       expectedAmountInr: Number(order.total_amount),
       shopId: order.shop_id,
     });
     if (!verified.ok || !verified.gatewayPaymentId) {
-      throw new BadRequestException('Unable to verify online payment.');
+      throw new BadRequestException(
+        'Payment is not confirmed by Cashfree yet. If money was deducted, wait a few seconds and click Verify Payment Status.',
+      );
     }
 
     return this.markOrderRazorpayVerified({
@@ -222,7 +316,7 @@ export class PaymentsService {
       acceptanceMode: order.acceptance_mode,
       orderStatus: order.status,
       totalAmount: Number(order.total_amount),
-      gatewayOrderId: dto.gatewayOrderId,
+      gatewayOrderId: resolvedGatewayOrderId,
       gatewayPaymentId: verified.gatewayPaymentId,
       signature: dto.signature || null,
       provider: verified.provider,

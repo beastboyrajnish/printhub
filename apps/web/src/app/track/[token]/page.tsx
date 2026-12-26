@@ -1,6 +1,6 @@
 'use client';
 
-import React, { use, useEffect, useState } from 'react';
+import React, { use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { io } from 'socket.io-client';
 import {
@@ -93,9 +93,12 @@ export default function TrackOrderPage({
   const [complaintSent, setComplaintSent] = useState(false);
 
   const [payBusy, setPayBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [simGatewayOrderId, setSimGatewayOrderId] = useState<string | null>(null);
   const [simProvider, setSimProvider] = useState<GatewayProvider>('razorpay');
+  const autoLaunchDoneRef = useRef(false);
+  const returnVerifyDoneRef = useRef(false);
 
   async function handleStartGatewayPayment() {
     setPayBusy(true);
@@ -109,11 +112,17 @@ export default function TrackOrderPage({
         amountPaise: number;
         keyId: string | null;
         isSimulated: boolean;
+        alreadyVerified?: boolean;
         orderCode: string;
         shopName: string;
       }>(`/payments/track/${token}/gateway/order`, {
         method: 'POST',
       });
+
+      if (gwOrder.alreadyVerified) {
+        await fetchOrder();
+        return;
+      }
 
       if (gwOrder.isSimulated) {
         setSimProvider(gwOrder.provider || 'razorpay');
@@ -172,6 +181,28 @@ export default function TrackOrderPage({
     }
   }
 
+  async function handleVerifyExistingPayment(explicitOrderId?: string) {
+    setVerifyBusy(true);
+    setPayError(null);
+    try {
+      await apiFetch(`/payments/track/${token}/gateway/verify`, {
+        method: 'POST',
+        body: JSON.stringify(
+          explicitOrderId ? { gatewayOrderId: explicitOrderId } : {},
+        ),
+      });
+      await fetchOrder();
+    } catch (err) {
+      setPayError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to verify payment status yet.',
+      );
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+
   async function handleConfirmSimulatedPayment() {
     if (!simGatewayOrderId) return;
     setPayBusy(true);
@@ -218,6 +249,42 @@ export default function TrackOrderPage({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  useEffect(() => {
+    if (!data || typeof window === 'undefined') return;
+    const { order, payment } = data;
+    const isOnlineOrder = ['razorpay', 'cashfree'].includes(order.paymentMethod);
+    const isOpenOrder = !['rejected', 'cancelled', 'expired'].includes(
+      order.status,
+    );
+    if (!isOnlineOrder || !isOpenOrder || order.paymentStatus === 'verified') {
+      return;
+    }
+
+    const url = new URL(window.location.href);
+    const cfOrderIdParam =
+      url.searchParams.get('cf_order_id') || url.searchParams.get('order_id');
+    const shouldAutoPay = url.searchParams.get('pay') === '1';
+
+    if (cfOrderIdParam && !returnVerifyDoneRef.current) {
+      returnVerifyDoneRef.current = true;
+      url.searchParams.delete('cf_order_id');
+      url.searchParams.delete('order_id');
+      window.history.replaceState({}, '', url.pathname + url.search);
+      void handleVerifyExistingPayment(
+        cfOrderIdParam || payment.gatewayOrderId || undefined,
+      );
+      return;
+    }
+
+    if (shouldAutoPay && !autoLaunchDoneRef.current) {
+      autoLaunchDoneRef.current = true;
+      url.searchParams.delete('pay');
+      window.history.replaceState({}, '', url.pathname + url.search);
+      void handleStartGatewayPayment();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
   async function handleCancelOrder() {
     if (!confirm('Cancel this print order? Your uploaded files will be deleted immediately.')) {
@@ -400,17 +467,32 @@ export default function TrackOrderPage({
                       </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={payBusy}
-                      onClick={handleStartGatewayPayment}
-                      className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      <CreditCard className="h-4 w-4" />
-                      {payBusy
-                        ? 'Opening Checkout...'
-                        : `Pay ₹${order.totalAmount.toFixed(2)} Now`}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={payBusy || verifyBusy}
+                        onClick={handleStartGatewayPayment}
+                        className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        <CreditCard className="h-4 w-4" />
+                        {payBusy
+                          ? 'Opening Checkout...'
+                          : `Pay ₹${order.totalAmount.toFixed(2)} Now`}
+                      </button>
+                      {payment.gatewayOrderId && (
+                        <button
+                          type="button"
+                          disabled={payBusy || verifyBusy}
+                          onClick={() => handleVerifyExistingPayment()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${verifyBusy ? 'animate-spin' : ''}`}
+                          />
+                          {verifyBusy ? 'Checking...' : 'Verify Payment Status'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

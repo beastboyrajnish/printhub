@@ -57,7 +57,7 @@ export class PaymentsController {
     @Param('token') token: string,
     @Body()
     body: {
-      gatewayOrderId: string;
+      gatewayOrderId?: string;
       gatewayPaymentId?: string;
       signature?: string;
     },
