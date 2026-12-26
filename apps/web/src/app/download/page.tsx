@@ -3,6 +3,8 @@ import { Download, Monitor, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 
 const DIRECT_AGENT_PATH = '/api/download/windows-agent';
+const GITHUB_DIRECT_ZIP =
+  'https://github.com/beastboyrajnish/printhub/releases/download/windows-agent-latest/PrintHubLocalAgent-win-x64.zip';
 const GITHUB_RELEASE_PAGE =
   'https://github.com/beastboyrajnish/printhub/releases/tag/windows-agent-latest';
 
@@ -42,15 +44,23 @@ export default function DownloadAgentPage() {
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700"
             >
               <Download className="h-4 w-4" />
-              Download PrintHubLocalAgent-win-x64.zip
+              Download PrintHubLocalAgent-win-x64.zip (70.8 MB)
+            </a>
+            <a
+              href={GITHUB_DIRECT_ZIP}
+              download="PrintHubLocalAgent-win-x64.zip"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Fast Mirror (GitHub CDN)
             </a>
             <a
               href={GITHUB_RELEASE_PAGE}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="text-xs font-medium text-slate-500 underline hover:text-slate-700"
             >
-              GitHub Release Mirror
+              Release Notes
             </a>
           </div>
 
