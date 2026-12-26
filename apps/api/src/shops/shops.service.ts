@@ -241,13 +241,31 @@ export class ShopsService {
       [shopId],
     );
 
-    const agentRes = await this.db.query(
-      `SELECT id, device_name, os_info, agent_version, status, last_heartbeat_at
+    const agentRes = await this.db.query<{
+      id: string;
+      device_name: string;
+      os_info: string | null;
+      agent_version: string | null;
+      status: string;
+      last_heartbeat_at: string | null;
+    }>(
+      `SELECT id, device_name, os_info, agent_version,
+              CASE
+                WHEN status = 'online' AND (last_heartbeat_at IS NULL OR last_heartbeat_at < NOW() - INTERVAL '3 minutes')
+                THEN 'offline'
+                ELSE status
+              END AS status,
+              last_heartbeat_at
        FROM devices
        WHERE shop_id = $1 AND status != 'revoked'
        ORDER BY last_heartbeat_at DESC NULLS LAST`,
       [shopId],
     );
+
+    const agentOnline = agentRes.rows.some((d) => d.status === 'online');
+    const lastHeartbeatAt =
+      agentRes.rows.find((d) => Boolean(d.last_heartbeat_at))
+        ?.last_heartbeat_at || null;
 
     const shopUrl = `${this.env.appPublicUrl}/shop/${shop.slug}`;
     const qrDataUrl = await QRCode.toDataURL(shopUrl, {
@@ -280,6 +298,8 @@ export class ShopsService {
         printersTotal: Number(printerStatsRes.rows[0].total),
         printersOnline: Number(printerStatsRes.rows[0].online),
         printersSimulated: Number(printerStatsRes.rows[0].simulated),
+        agentOnline,
+        lastHeartbeatAt,
       },
       devices: agentRes.rows,
     };

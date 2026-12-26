@@ -20,7 +20,13 @@ export class PrintersService {
     const res = await this.db.query(
       `SELECT p.*, pc.supports_color, pc.supports_bw, pc.supports_duplex,
               pc.paper_sizes, pc.max_dpi,
-              d.device_name, d.status AS device_status, d.last_heartbeat_at AS device_last_heartbeat_at
+              d.device_name,
+              CASE
+                WHEN d.status = 'online' AND (d.last_heartbeat_at IS NULL OR d.last_heartbeat_at < NOW() - INTERVAL '3 minutes')
+                THEN 'offline'
+                ELSE d.status
+              END AS device_status,
+              d.last_heartbeat_at AS device_last_heartbeat_at
        FROM printers p
        JOIN printer_capabilities pc ON pc.printer_id = p.id
        LEFT JOIN devices d ON d.id = p.device_id

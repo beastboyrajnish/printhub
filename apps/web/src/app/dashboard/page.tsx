@@ -752,6 +752,24 @@ export default function ShopkeeperDashboardPage() {
               {connectionWarning}
             </div>
           )}
+          {overview && overview.agentOnline === false && activeOrders.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+              <div>
+                <strong>Windows Local Agent is Offline</strong>
+                {overview.lastHeartbeatAt
+                  ? ` (last seen ${new Date(overview.lastHeartbeatAt).toLocaleString()})`
+                  : ' (no Windows PC paired yet)'}
+                . {activeOrders.length} active print job(s) cannot auto-print until Print Hub Local Agent is open and Connected on your Windows PC — or open <strong>Active Orders → Open Details</strong> to download &amp; print manually.
+              </div>
+              <button
+                type="button"
+                onClick={() => setView('printers')}
+                className="rounded-lg border border-rose-300 bg-white px-3 py-1 font-semibold text-rose-800 hover:bg-rose-100"
+              >
+                Check Local Agent
+              </button>
+            </div>
+          )}
           {view === 'overview' && (
             <div className="space-y-5">
               {/* Compact 4-Metric Strip */}

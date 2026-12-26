@@ -272,6 +272,39 @@ export class AgentService {
       );
     }
 
+    // Rebind any stranded queued/paused jobs for this shop (from no printer or offline device)
+    const fallbackOnlinePrinter = await this.db.query<{ id: string }>(
+      `SELECT p.id
+       FROM printers p
+       WHERE p.shop_id = $1 AND p.device_id = $2 AND p.is_enabled = true AND p.status = 'online'
+       ORDER BY p.is_default DESC, p.created_at ASC
+       LIMIT 1`,
+      [shopId, deviceId],
+    );
+    const activePrinterId = fallbackOnlinePrinter.rows[0]?.id ?? null;
+
+    if (activePrinterId) {
+      await this.db.query(
+        `UPDATE print_jobs pj
+         SET device_id = $2,
+             printer_id = COALESCE(pj.printer_id, $3),
+             dispatch_mode = 'local_agent',
+             updated_at = NOW()
+         WHERE pj.shop_id = $1
+           AND pj.status IN ('queued', 'paused')
+           AND (
+             pj.device_id IS NULL
+             OR pj.printer_id IS NULL
+             OR EXISTS (
+               SELECT 1 FROM devices d
+               WHERE d.id = pj.device_id
+                 AND (d.status != 'online' OR d.last_heartbeat_at IS NULL OR d.last_heartbeat_at < NOW() - INTERVAL '3 minutes')
+             )
+           )`,
+        [shopId, deviceId, activePrinterId],
+      );
+    }
+
     return { ok: true, syncedCount: printers.length };
   }
 
@@ -303,7 +336,19 @@ export class AgentService {
              pj.status = 'queued'
              OR (pj.status = 'dispatched' AND pj.attempts < 3 AND pj.dispatched_at < NOW() - INTERVAL '3 minutes')
            )
-           AND (pj.device_id IS NULL OR pj.device_id = $2)
+           AND (
+             pj.device_id IS NULL
+             OR pj.device_id = $2
+             OR EXISTS (
+               SELECT 1 FROM devices d
+               WHERE d.id = pj.device_id
+                 AND (
+                   d.status != 'online'
+                   OR d.last_heartbeat_at IS NULL
+                   OR d.last_heartbeat_at < NOW() - INTERVAL '3 minutes'
+                 )
+             )
+           )
            AND EXISTS (
              SELECT 1
              FROM order_items oi
