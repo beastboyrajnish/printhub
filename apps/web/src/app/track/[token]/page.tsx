@@ -42,6 +42,7 @@ interface TrackedOrderResponse {
     address: string;
     contactPhone: string;
     upiId: string | null;
+    hasStaticUpiQr?: boolean;
     upiQrUrl: string | null;
     cashPolicy: string;
   };
@@ -94,6 +95,11 @@ export default function TrackOrderPage({
 
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [upiRefInput, setUpiRefInput] = useState('');
+  const [upiReportBusy, setUpiReportBusy] = useState(false);
+  const [upiReportMsg, setUpiReportMsg] = useState<string | null>(null);
+  const [upiReportErr, setUpiReportErr] = useState<string | null>(null);
+  const [useExactUpiQr, setUseExactUpiQr] = useState(false);
   const [simGatewayOrderId, setSimGatewayOrderId] = useState<string | null>(null);
   const [simProvider, setSimProvider] = useState<GatewayProvider>('razorpay');
 
@@ -187,6 +193,32 @@ export default function TrackOrderPage({
       setPayError(err instanceof Error ? err.message : 'Simulation failed.');
     } finally {
       setPayBusy(false);
+    }
+  }
+
+  async function handleReportUpiPayment(e: React.FormEvent) {
+    e.preventDefault();
+    setUpiReportBusy(true);
+    setUpiReportMsg(null);
+    setUpiReportErr(null);
+    try {
+      const res = await apiFetch<{ message: string }>(
+        `/payments/track/${token}/report-upi`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            customerReference: upiRefInput.trim() || undefined,
+          }),
+        },
+      );
+      setUpiReportMsg(res.message);
+      await fetchOrder();
+    } catch (err) {
+      setUpiReportErr(
+        err instanceof Error ? err.message : 'Unable to submit payment report.',
+      );
+    } finally {
+      setUpiReportBusy(false);
     }
   }
 
@@ -421,29 +453,130 @@ export default function TrackOrderPage({
         {order.paymentMethod === 'upi' &&
           !['rejected', 'cancelled', 'expired'].includes(order.status) && (
             <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
-              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <QrCode className="h-5 w-5 text-blue-600" />
-                Pay ₹{order.totalAmount.toFixed(2)} via Shop UPI QR
-              </h2>
-              <p className="mt-1 text-xs text-slate-600">
-                Scan the shop&apos;s UPI QR below using any UPI app to pay{' '}
-                <strong>₹{order.totalAmount.toFixed(2)}</strong> at the counter.
-              </p>
-
-              <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row">
-                {shop.upiQrUrl && (
-                  <img
-                    src={shop.upiQrUrl}
-                    alt={`${shop.name} UPI QR`}
-                    className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2"
-                  />
-                )}
-                {shop.upiId && (
-                  <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                    UPI ID: <strong className="text-slate-900">{shop.upiId}</strong>
-                  </div>
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <QrCode className="h-5 w-5 text-blue-600" />
+                  Pay ₹{order.totalAmount.toFixed(2)} via Shop UPI QR
+                </h2>
+                <StatusBadge value={order.paymentStatus} />
               </div>
+
+              {order.paymentStatus === 'verified' ? (
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                  <strong>UPI Payment Verified</strong>
+                  {payment.customerReference ? ` (Ref: ${payment.customerReference})` : ''}. Your order has moved to the printing queue.
+                </div>
+              ) : (
+                <>
+                  <p className="mt-1.5 text-xs text-slate-600">
+                    Scan the shop&apos;s UPI QR below and pay the exact amount{' '}
+                    <strong>₹{order.totalAmount.toFixed(2)}</strong>, then click{' '}
+                    <strong>I Have Paid</strong> so the shopkeeper can verify and start printing.
+                  </p>
+
+                  {order.paymentStatus === 'reported' && (
+                    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                      <strong>Payment Reported — Awaiting Shopkeeper Verification</strong>
+                      {payment.customerReference
+                        ? ` (UTR/Ref: ${payment.customerReference})`
+                        : ''}. Printing starts automatically as soon as the shopkeeper verifies receipt.
+                    </div>
+                  )}
+
+                  {order.paymentStatus === 'rejected' && (
+                    <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                      <strong>UPI Payment Not Confirmed Yet</strong>
+                      {payment.verificationNote ? `: ${payment.verificationNote}` : '.'} Please check your UPI transfer and re-submit below.
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex flex-col items-start gap-5 sm:flex-row sm:items-center">
+                    {shop.upiQrUrl && (
+                      <div className="flex flex-col items-center gap-2">
+                        <img
+                          src={
+                            shop.upiId && (!shop.hasStaticUpiQr || useExactUpiQr)
+                              ? `${shop.upiQrUrl}?exact=1&amount=${order.totalAmount.toFixed(2)}&note=${encodeURIComponent(order.orderCode)}`
+                              : shop.upiQrUrl
+                          }
+                          alt={`${shop.name} UPI QR`}
+                          className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2 object-contain"
+                        />
+                        {shop.upiId && shop.hasStaticUpiQr && (
+                          <button
+                            type="button"
+                            onClick={() => setUseExactUpiQr((v) => !v)}
+                            className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100"
+                          >
+                            {useExactUpiQr
+                              ? 'Show Uploaded Shop QR'
+                              : `Use Exact ₹${order.totalAmount.toFixed(2)} QR`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex-1 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-lg bg-blue-50 px-3 py-1.5 font-bold text-blue-900">
+                          Exact Amount: ₹{order.totalAmount.toFixed(2)}
+                        </span>
+                        {shop.upiId && (
+                          <span className="rounded-lg bg-slate-50 px-3 py-1.5 text-slate-700">
+                            UPI ID: <strong className="select-all text-slate-900">{shop.upiId}</strong>
+                          </span>
+                        )}
+                      </div>
+
+                      {shop.upiId && (
+                        <div>
+                          <a
+                            href={`upi://pay?pa=${encodeURIComponent(shop.upiId)}&pn=${encodeURIComponent(shop.name)}&am=${order.totalAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(order.orderCode)}`}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 font-bold text-white hover:bg-emerald-700"
+                          >
+                            <CreditCard className="h-3.5 w-3.5" />
+                            Pay ₹{order.totalAmount.toFixed(2)} in UPI App
+                          </a>
+                        </div>
+                      )}
+
+                      <form onSubmit={handleReportUpiPayment} className="space-y-2 border-t border-slate-100 pt-3">
+                        <label className="block font-semibold text-slate-700">
+                          UTR / UPI Reference (Optional)
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={upiRefInput}
+                            onChange={(e) => setUpiRefInput(e.target.value)}
+                            placeholder="e.g. 12-digit UTR number"
+                            className="min-w-[180px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            disabled={upiReportBusy}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {upiReportBusy
+                              ? 'Submitting...'
+                              : order.paymentStatus === 'reported'
+                                ? 'Update Payment Ref'
+                                : `I Have Paid ₹${order.totalAmount.toFixed(2)}`}
+                          </button>
+                        </div>
+                        {upiReportMsg && (
+                          <p className="font-medium text-emerald-700">{upiReportMsg}</p>
+                        )}
+                        {upiReportErr && (
+                          <p className="font-medium text-rose-700">{upiReportErr}</p>
+                        )}
+                      </form>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 

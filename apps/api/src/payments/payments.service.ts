@@ -913,17 +913,21 @@ export class PaymentsService {
       );
     });
 
-    // If auto-accept is enabled and payment is now verified, safely accept & enqueue!
+    // Move verified UPI order straight into the printing queue
     let autoAccepted = false;
     if (
       decision === 'verified' &&
-      order.acceptance_mode === 'auto' &&
       ['pending', 'awaiting_payment_verification', 'payment_pending'].includes(
         order.status,
       )
     ) {
       await this.db.query(
-        `UPDATE orders SET status = 'accepted', acceptance_mode = 'auto', accepted_at = NOW(), updated_at = NOW() WHERE id = $1`,
+        `UPDATE orders
+         SET status = 'accepted',
+             acceptance_mode = COALESCE(acceptance_mode, 'auto'),
+             accepted_at = COALESCE(accepted_at, NOW()),
+             updated_at = NOW()
+         WHERE id = $1`,
         [orderId],
       );
       await this.printers.enqueueForOrder(orderId, shopId);

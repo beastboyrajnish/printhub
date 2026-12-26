@@ -628,7 +628,7 @@ export class AgentService {
        LEFT JOIN order_items oi ON oi.order_id = o.id
        LEFT JOIN print_settings ps ON ps.order_item_id = oi.id
        WHERE o.shop_id = $1
-         AND o.status IN ('pending', 'payment_pending', 'awaiting_payment_verification')
+         AND o.status = 'pending'
        ORDER BY o.created_at DESC
        LIMIT 1`,
       [shopId],
