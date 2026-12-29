@@ -635,7 +635,7 @@ export default function TrackOrderPage({
                         )}
                       </div>
 
-                      {shop.upiId && (
+                      {(shop.upiId || shop.upiQrUrl) && (
                         <UpiAppButtons
                           upiId={shop.upiId}
                           shopName={shop.name}

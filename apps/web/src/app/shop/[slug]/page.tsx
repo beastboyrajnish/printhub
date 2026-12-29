@@ -1317,7 +1317,7 @@ export default function ShopQrPage({
                   <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-950">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold text-blue-900">
-                        Scan QR or Pay via GPay / PhonePe / Paytm
+                        Scan Shop UPI QR or Pay Manually
                       </span>
                       <span className="rounded-full bg-blue-600 px-2.5 py-0.5 text-xs font-extrabold text-white">
                         ₹{priceSummary ? priceSummary.totalAmount.toFixed(2) : '0.00'}
@@ -1356,7 +1356,7 @@ export default function ShopQrPage({
                       </div>
                     )}
 
-                    {shop.upiId && priceSummary && priceSummary.totalAmount > 0 && (
+                    {(shop.upiId || shop.upiQrUrl) && priceSummary && priceSummary.totalAmount > 0 && (
                       <div className="mt-3">
                         <UpiAppButtons
                           upiId={shop.upiId}
@@ -1368,7 +1368,7 @@ export default function ShopQrPage({
                     )}
 
                     <p className="mt-2.5 text-[11px] text-blue-900">
-                      Pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> via GPay, PhonePe, Paytm, or QR, then submit your order and click <strong>I Have Paid</strong> so the shopkeeper verifies payment and queues your print.
+                      Pay <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> using the Shop UPI QR or UPI ID, then submit your order and click <strong>I Have Paid</strong> so the shopkeeper verifies payment and queues your print.
                     </p>
                   </div>
                 ) : (
