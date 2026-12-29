@@ -1,6 +1,39 @@
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
+function getRuntimeApiBase(): string {
+  if (
+    typeof window !== 'undefined' &&
+    /^[a-z0-9-]+-printhub-web\.rajnishkumargupta977\.workers\.dev$/i.test(
+      window.location.hostname,
+    )
+  ) {
+    return '/api/proxy';
+  }
+  return API_URL;
+}
+
+export function resolveApiAssetUrl(url?: string | null): string | null {
+  if (!url) return null;
+  if (
+    typeof window !== 'undefined' &&
+    /^[a-z0-9-]+-printhub-web\.rajnishkumargupta977\.workers\.dev$/i.test(
+      window.location.hostname,
+    ) &&
+    /^https?:\/\//i.test(url)
+  ) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== window.location.origin) {
+        return `/api/proxy${parsed.pathname}${parsed.search}`;
+      }
+    } catch {
+      return url;
+    }
+  }
+  return url;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -27,7 +60,7 @@ export async function apiFetch<T = unknown>(
     mergedHeaders['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await fetch(`${getRuntimeApiBase()}${path}`, {
     ...rest,
     headers: mergedHeaders,
     cache: 'no-store',

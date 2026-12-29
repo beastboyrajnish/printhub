@@ -16,8 +16,21 @@ async function bootstrap() {
     }),
   );
 
+  const allowedOrigins = env.corsOrigin.split(',').map((s) => s.trim());
   app.enableCors({
-    origin: env.corsOrigin.split(',').map((s) => s.trim()),
+    origin: (origin, callback) => {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        /^https:\/\/([a-z0-9-]+-)?printhub-web\.rajnishkumargupta977\.workers\.dev$/i.test(
+          origin,
+        )
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
     credentials: true,
   });
 

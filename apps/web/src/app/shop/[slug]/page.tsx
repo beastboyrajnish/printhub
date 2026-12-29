@@ -30,7 +30,7 @@ import {
   Printer,
   Sparkles,
 } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, resolveApiAssetUrl } from '@/lib/api';
 import { optimizeImageFileForUpload } from '@/lib/canvasImage';
 import { GatewayStatus, getGatewayLabel } from '@/lib/razorpay';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -430,7 +430,7 @@ export default function ShopQrPage({
             <div className="flex items-start gap-3.5">
               {shop.logoUrl ? (
                 <img
-                  src={shop.logoUrl}
+                  src={resolveApiAssetUrl(shop.logoUrl) || undefined}
                   alt={shop.name}
                   className="h-14 w-14 rounded-xl border border-slate-200 object-cover"
                 />
@@ -1328,9 +1328,11 @@ export default function ShopQrPage({
                       <div className="mt-3 flex flex-col items-center gap-2.5 rounded-xl border border-blue-100 bg-white p-3">
                         <img
                           src={
-                            shop.upiId && (!shop.hasStaticUpiQr || useAmountLockedQr) && priceSummary
-                              ? `${shop.upiQrUrl}?exact=1&amount=${priceSummary.totalAmount.toFixed(2)}`
-                              : shop.upiQrUrl
+                            resolveApiAssetUrl(
+                              shop.upiId && (!shop.hasStaticUpiQr || useAmountLockedQr) && priceSummary
+                                ? `${shop.upiQrUrl}?exact=1&amount=${priceSummary.totalAmount.toFixed(2)}`
+                                : shop.upiQrUrl,
+                            ) || undefined
                           }
                           alt={`${shop.name} UPI QR`}
                           className="h-44 w-44 rounded-lg border border-slate-200 bg-white p-1.5 object-contain"
@@ -1360,7 +1362,7 @@ export default function ShopQrPage({
                           upiId={shop.upiId}
                           shopName={shop.name}
                           amount={priceSummary.totalAmount}
-                          qrUrl={shop.upiQrUrl}
+                          qrUrl={resolveApiAssetUrl(shop.upiQrUrl)}
                         />
                       </div>
                     )}

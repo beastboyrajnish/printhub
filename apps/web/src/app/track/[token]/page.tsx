@@ -13,7 +13,7 @@ import {
   QrCode,
   CreditCard,
 } from 'lucide-react';
-import { apiFetch, API_URL } from '@/lib/api';
+import { apiFetch, API_URL, resolveApiAssetUrl } from '@/lib/api';
 import {
   GatewayEnvironment,
   GatewayProvider,
@@ -600,9 +600,11 @@ export default function TrackOrderPage({
                       <div className="flex flex-col items-center gap-2">
                         <img
                           src={
-                            shop.upiId && (!shop.hasStaticUpiQr || useExactUpiQr)
-                              ? `${shop.upiQrUrl}?exact=1&amount=${order.totalAmount.toFixed(2)}&note=${encodeURIComponent(order.orderCode)}`
-                              : shop.upiQrUrl
+                            resolveApiAssetUrl(
+                              shop.upiId && (!shop.hasStaticUpiQr || useExactUpiQr)
+                                ? `${shop.upiQrUrl}?exact=1&amount=${order.totalAmount.toFixed(2)}&note=${encodeURIComponent(order.orderCode)}`
+                                : shop.upiQrUrl,
+                            ) || undefined
                           }
                           alt={`${shop.name} UPI QR`}
                           className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2 object-contain"
@@ -639,7 +641,7 @@ export default function TrackOrderPage({
                           shopName={shop.name}
                           amount={order.totalAmount}
                           note={order.orderCode}
-                          qrUrl={shop.upiQrUrl}
+                          qrUrl={resolveApiAssetUrl(shop.upiQrUrl)}
                         />
                       )}
 

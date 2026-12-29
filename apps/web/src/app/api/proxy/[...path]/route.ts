@@ -63,6 +63,10 @@ async function forward(
   if (contentType) resHeaders.set('content-type', contentType);
   const cacheControl = upstreamRes.headers.get('cache-control');
   if (cacheControl) resHeaders.set('cache-control', cacheControl);
+  const contentDisposition = upstreamRes.headers.get('content-disposition');
+  if (contentDisposition) {
+    resHeaders.set('content-disposition', contentDisposition);
+  }
 
   const resBody = await upstreamRes.arrayBuffer();
   return new NextResponse(resBody, {

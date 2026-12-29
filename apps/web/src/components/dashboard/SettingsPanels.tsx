@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { ShopPricingConfig } from '@printhub/shared';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, resolveApiAssetUrl } from '@/lib/api';
 import {
   GatewayEnvironment,
   GatewayProvider,
@@ -572,7 +572,11 @@ export function UpiAndProfilePanel({
           <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-5">
             {shop.upiQrUrl ? (
               <img
-                src={qrBust ? `${shop.upiQrUrl}?v=${qrBust}` : shop.upiQrUrl}
+                src={
+                  resolveApiAssetUrl(
+                    qrBust ? `${shop.upiQrUrl}?v=${qrBust}` : shop.upiQrUrl,
+                  ) || undefined
+                }
                 alt="Shop UPI QR"
                 className="h-48 w-48 rounded-lg border border-slate-200 bg-white p-2 object-contain"
               />
