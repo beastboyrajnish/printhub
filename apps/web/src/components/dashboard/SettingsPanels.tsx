@@ -259,6 +259,24 @@ export function UpiAndProfilePanel({
     upiId: shop.upi_id || '',
   });
   const [msg, setMsg] = useState<string | null>(null);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState<'logo' | 'upi-qr' | null>(null);
+  const [qrBust, setQrBust] = useState<number>(0);
+
+  React.useEffect(() => {
+    setForm({
+      name: shop.name || '',
+      description: shop.description || '',
+      address: shop.address || '',
+      city: shop.city || '',
+      contactPhone: shop.contact_phone || '',
+      brandColor: shop.brand_color || '#2563EB',
+      acceptanceMode: shop.acceptance_mode || 'auto',
+      cashPolicy: shop.cash_policy || 'at_pickup',
+      upiId: shop.upi_id || '',
+    });
+  }, [shop]);
   const [gwConfig, setGwConfig] = useState<{
     provider: GatewayProvider;
     environment: GatewayEnvironment;
@@ -428,29 +446,48 @@ export function UpiAndProfilePanel({
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
+    setSavingProfile(true);
     setMsg(null);
-    await apiFetch('/shops/me/profile', {
-      method: 'PATCH',
-      token,
-      body: JSON.stringify(form),
-    });
-    setMsg('Saved successfully.');
-    onSaved();
+    setProfileErr(null);
+    try {
+      await apiFetch('/shops/me/profile', {
+        method: 'PATCH',
+        token,
+        body: JSON.stringify(form),
+      });
+      setQrBust(Date.now());
+      setMsg('Saved payment & UPI settings successfully.');
+      onSaved();
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Failed to save settings.');
+    } finally {
+      setSavingProfile(false);
+    }
   }
 
   async function uploadAsset(kind: 'logo' | 'upi-qr', file: File) {
-    const fd = new FormData();
-    fd.append('file', file);
-    if (kind === 'upi-qr' && form.upiId) {
-      fd.append('upiId', form.upiId);
+    setUploadingAsset(kind);
+    setMsg(null);
+    setProfileErr(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (kind === 'upi-qr' && form.upiId) {
+        fd.append('upiId', form.upiId);
+      }
+      await apiFetch(`/shops/me/${kind}`, {
+        method: 'POST',
+        token,
+        body: fd,
+      });
+      setQrBust(Date.now());
+      setMsg(`Uploaded ${kind === 'logo' ? 'shop logo' : 'UPI QR'} image successfully.`);
+      onSaved();
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : `Failed to upload ${kind} image.`);
+    } finally {
+      setUploadingAsset(null);
     }
-    await apiFetch(`/shops/me/${kind}`, {
-      method: 'POST',
-      token,
-      body: fd,
-    });
-    setMsg(`Uploaded ${kind === 'logo' ? 'shop logo' : 'UPI QR'} image.`);
-    onSaved();
   }
 
   if (mode === 'upi') {
@@ -493,35 +530,51 @@ export function UpiAndProfilePanel({
               </div>
               <button
                 type="submit"
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                disabled={savingProfile}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                Save Payment Rules
+                {savingProfile ? 'Saving...' : 'Save Payment Rules'}
               </button>
             </form>
 
             <div className="border-t border-slate-200 pt-3">
               <label className="block text-xs font-semibold text-slate-700">
-                Upload Your Static UPI QR Code Image (PNG/JPG)
+                Upload Your Static UPI QR Code Image (PNG/JPG/WebP)
               </label>
               <input
                 type="file"
-                accept="image/png,image/jpeg"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={uploadingAsset !== null}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) uploadAsset('upi-qr', f);
                 }}
                 className="mt-2 block text-xs"
               />
+              {uploadingAsset === 'upi-qr' && (
+                <p className="mt-1 text-xs font-medium text-slate-600">
+                  Uploading QR image...
+                </p>
+              )}
             </div>
-            {msg && <p className="text-xs font-medium text-blue-700">{msg}</p>}
+            {msg && (
+              <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+                {msg}
+              </p>
+            )}
+            {profileErr && (
+              <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                {profileErr}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-5">
             {shop.upiQrUrl ? (
               <img
-                src={shop.upiQrUrl}
+                src={qrBust ? `${shop.upiQrUrl}?v=${qrBust}` : shop.upiQrUrl}
                 alt="Shop UPI QR"
-                className="h-48 w-48 rounded-lg border border-slate-200 bg-white p-2"
+                className="h-48 w-48 rounded-lg border border-slate-200 bg-white p-2 object-contain"
               />
             ) : (
               <p className="text-xs text-slate-500">No UPI QR uploaded yet.</p>

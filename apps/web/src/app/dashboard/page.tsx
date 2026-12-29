@@ -233,6 +233,7 @@ export default function ShopkeeperDashboardPage() {
     };
 
     socket.on('order.created', onNewOrder);
+    socket.on('order.updated', onRefreshOnly);
     socket.on('print_job.updated', onRefreshOnly);
     socket.on('printer.unavailable', onRefreshOnly);
     socket.on('printing_control.updated', onRefreshOnly);
@@ -263,8 +264,10 @@ export default function ShopkeeperDashboardPage() {
         o.status,
       ),
     );
+    const popupKey = (o: { id: string; payment_status?: string }) =>
+      `${o.id}:${o.payment_status || 'unpaid'}`;
     const activeOrder =
-      pendingList.find((o) => !actedOrderIds.includes(o.id)) || null;
+      pendingList.find((o) => !actedOrderIds.includes(popupKey(o))) || null;
 
     if (!activeOrder) {
       lastOsNotifiedOrderIdRef.current = null;
@@ -356,7 +359,10 @@ export default function ShopkeeperDashboardPage() {
           body: JSON.stringify({ reason: 'Rejected by shopkeeper' }),
         });
       }
-      setActedOrderIds((prev) => [...prev, orderId]);
+      setActedOrderIds((prev) => [
+        ...prev,
+        `${orderId}:${targetOrder?.payment_status || 'unpaid'}`,
+      ]);
       await loadAll(auth.accessToken, auth.user.role);
     } catch (err) {
       setPopupError(err instanceof Error ? err.message : 'Action failed.');
@@ -643,7 +649,10 @@ export default function ShopkeeperDashboardPage() {
           });
         }
       }
-      setActedOrderIds((prev) => [...prev, ...newOrders.map((o) => o.id)]);
+      setActedOrderIds((prev) => [
+        ...prev,
+        ...newOrders.map((o) => `${o.id}:${o.payment_status || 'unpaid'}`),
+      ]);
       await loadAll(auth.accessToken, auth.user.role);
     } catch (err) {
       setPopupError(err instanceof Error ? err.message : 'Batch accept failed.');
@@ -1435,7 +1444,9 @@ export default function ShopkeeperDashboardPage() {
 
       {(() => {
         const activePopupOrder =
-          newOrders.find((o) => !actedOrderIds.includes(o.id)) || null;
+          newOrders.find(
+            (o) => !actedOrderIds.includes(`${o.id}:${o.payment_status || 'unpaid'}`),
+          ) || null;
         if (!activePopupOrder) return null;
         return (
           <div
@@ -1443,9 +1454,14 @@ export default function ShopkeeperDashboardPage() {
             aria-label="Incoming print order"
             className="fixed right-5 top-16 z-50 w-72 rounded-xl border-2 border-slate-900 bg-white p-4 shadow-2xl"
           >
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              ORDER ID
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                ORDER ID
+              </p>
+              {activePopupOrder.payment_method === 'upi' && (
+                <StatusBadge value={activePopupOrder.payment_status} />
+              )}
+            </div>
             <p className="mt-0.5 text-lg font-extrabold tracking-tight text-slate-950">
               {activePopupOrder.order_code}
             </p>
@@ -1453,6 +1469,11 @@ export default function ShopkeeperDashboardPage() {
               {activePopupOrder.items?.[0]?.displayName || 'Print Order'} • ₹
               {Number(activePopupOrder.total_amount).toFixed(2)}
             </p>
+            {activePopupOrder.customer_reference && (
+              <p className="mt-1 truncate rounded bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800">
+                UPI UTR/Ref: {activePopupOrder.customer_reference}
+              </p>
+            )}
             {popupError && (
               <p className="mt-1.5 text-[11px] font-semibold text-rose-600">
                 {popupError}

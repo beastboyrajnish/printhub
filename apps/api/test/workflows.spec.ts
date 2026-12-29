@@ -1179,10 +1179,17 @@ describe('Print Hub Complete End-to-End Workflows', () => {
       expect(pubRes.body.upiId).toBe('campuscopy@okicici');
       expect(pubRes.body.upiQrUrl).toContain('/shops/public/campus-copy-center/upi-qr');
 
+      const meRes = await request(app.getHttpServer())
+        .get('/shops/me')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      expect(meRes.body.shop.upiQrUrl).toContain('/shops/public/campus-copy-center/upi-qr');
+
       const qrImg = await request(app.getHttpServer())
-        .get('/shops/public/campus-copy-center/upi-qr?exact=1&amount=2.00')
+        .get('/shops/public/campus-copy-center/upi-qr?exact=1&amount=2.00&download=1')
         .expect(200);
       expect(qrImg.headers['content-type']).toContain('image/png');
+      expect(qrImg.headers['content-disposition']).toContain('attachment');
 
       // 2. Submit UPI order -> stays in awaiting_payment_verification (NOT queued yet)
       const ord = await request(app.getHttpServer())
@@ -1220,6 +1227,16 @@ describe('Print Hub Complete End-to-End Workflows', () => {
         .send({ customerReference: 'UTR412345678901' })
         .expect(201);
       expect(rep.body.paymentStatus).toBe('reported');
+
+      const notifRes = await request(app.getHttpServer())
+        .get('/notifications')
+        .set('Authorization', `Bearer ${shop1Token}`)
+        .expect(200);
+      expect(
+        notifRes.body.some((n: { title?: string }) =>
+          String(n.title || '').includes(ord.body.orderCode),
+        ),
+      ).toBe(true);
 
       // 4. Shopkeeper verifies payment from dashboard -> moves into print queue
       const ver = await request(app.getHttpServer())

@@ -1144,17 +1144,33 @@ export class PaymentsService {
       );
     });
 
-    await this.notifications.notifyOrder({
-      shopId: order.shop_id,
-      orderId: order.id,
-      orderCode: order.order_code,
-      title: 'Payment Recorded',
-      body: 'UPI payment reference saved.',
-      event: 'order.updated',
-      payload: {
-        paymentStatus: 'reported',
-      },
-    });
+    await Promise.all([
+      this.notifications.notifyShop({
+        shopId: order.shop_id,
+        orderId: order.id,
+        severity: 'success',
+        title: `UPI Payment Reported — ${order.order_code}`,
+        body: `Customer reported ₹${Number(order.total_amount).toFixed(2)} via UPI${cleanRef ? ` (Ref: ${cleanRef})` : ''}. Verify receipt in your UPI app to queue print.`,
+        event: 'order.updated',
+        payload: {
+          orderId: order.id,
+          orderCode: order.order_code,
+          paymentStatus: 'reported',
+          customerReference: cleanRef,
+        },
+      }),
+      this.notifications.notifyOrder({
+        shopId: order.shop_id,
+        orderId: order.id,
+        orderCode: order.order_code,
+        title: 'Payment Recorded',
+        body: 'UPI payment reference saved.',
+        event: 'order.updated',
+        payload: {
+          paymentStatus: 'reported',
+        },
+      }),
+    ]);
 
     await this.audit.log({
       actorType: 'customer_guest',

@@ -152,7 +152,7 @@ export default function ShopQrPage({
         const data = await apiFetch<PublicShopDetail>(`/shops/public/${slug}`);
         if (active) {
           setShop(data);
-          if (data.gateway?.available) {
+          if (data.gateway?.available && data.gateway?.mode === 'live') {
             setPaymentMethod(
               data.gateway.provider === 'cashfree' ||
                 data.gateway.provider === 'phonepe' ||
@@ -163,6 +163,15 @@ export default function ShopQrPage({
             );
           } else if (data.hasUpiQr || data.upiId) {
             setPaymentMethod('upi');
+          } else if (data.gateway?.available) {
+            setPaymentMethod(
+              data.gateway.provider === 'cashfree' ||
+                data.gateway.provider === 'phonepe' ||
+                data.gateway.provider === 'paytm' ||
+                data.gateway.provider === 'razorpay'
+                ? data.gateway.provider
+                : 'cashfree',
+            );
           } else {
             setPaymentMethod('cash');
           }
@@ -354,7 +363,14 @@ export default function ShopQrPage({
         },
       );
 
-      router.push(`/track/${created.trackingToken}`);
+      const isOnlineGw = ['razorpay', 'cashfree', 'phonepe', 'paytm'].includes(
+        paymentMethod,
+      );
+      router.push(
+        isOnlineGw
+          ? `/track/${created.trackingToken}?autocheckout=1`
+          : `/track/${created.trackingToken}`,
+      );
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'Order submission failed.',
@@ -1243,13 +1259,15 @@ export default function ShopQrPage({
                       {shop.gateway?.mode === 'simulator'
                         ? `${getGatewayLabel(shop.gateway?.provider)} Sim`
                         : shop.gateway?.available
-                          ? shop.gateway?.provider === 'phonepe'
-                            ? 'PhonePe / GPay / UPI'
-                            : shop.gateway?.provider === 'paytm'
-                              ? 'Paytm / GPay / UPI'
-                              : shop.gateway?.provider === 'cashfree'
-                                ? 'Cashfree UPI/Card'
-                                : 'UPI / Card'
+                          ? shop.gateway?.mode === 'live'
+                            ? shop.gateway?.provider === 'phonepe'
+                              ? 'PhonePe / GPay / UPI'
+                              : shop.gateway?.provider === 'paytm'
+                                ? 'Paytm / GPay / UPI'
+                                : shop.gateway?.provider === 'cashfree'
+                                  ? 'Cashfree UPI/Card'
+                                  : 'UPI / Card'
+                            : `${getGatewayLabel(shop.gateway?.provider)} (Test)`
                           : 'Off'}
                     </span>
                   </button>

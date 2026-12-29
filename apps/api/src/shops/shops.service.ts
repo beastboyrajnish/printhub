@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as QRCode from 'qrcode';
+import sharp from 'sharp';
 import { GatewayProvider, ShopPricingConfig } from '@printhub/shared';
 import { DatabaseService } from '../database/database.service';
 import { StorageService } from '../security/storage.service';
@@ -236,7 +237,12 @@ export class ShopsService {
         .slice(0, 40);
       if (cleanNote) {
         queryParts.push(`tn=${encodeURIComponent(cleanNote)}`);
+        queryParts.push(`tr=${encodeURIComponent(cleanNote)}`);
+      } else {
+        queryParts.push(`tr=${encodeURIComponent(`PH${Date.now().toString(36).toUpperCase()}`)}`);
       }
+      queryParts.push('mc=5999');
+      queryParts.push('mode=02');
       const upiUri = `upi://pay?${queryParts.join('&')}`;
       const buffer = await QRCode.toBuffer(upiUri, {
         width: 380,
@@ -350,9 +356,11 @@ export class ShopsService {
         logoUrl: shop.logo_storage_key
           ? `${this.env.apiPublicUrl}/shops/public/${shop.slug}/logo`
           : null,
-        upiQrUrl: shop.upi_qr_storage_key
-          ? `${this.env.apiPublicUrl}/shops/public/${shop.slug}/upi-qr`
-          : null,
+        hasStaticUpiQr: Boolean(shop.upi_qr_storage_key),
+        upiQrUrl:
+          shop.upi_qr_storage_key || shop.upi_id
+            ? `${this.env.apiPublicUrl}/shops/public/${shop.slug}/upi-qr`
+            : null,
       },
       pricing: this.formatPricingRow(pricingRes.rows[0]),
       subscription: subRes.rows[0] || null,
@@ -450,12 +458,18 @@ export class ShopsService {
     if (!file || !file.buffer?.length) {
       throw new BadRequestException('Image file is required.');
     }
-    if (!['image/png', 'image/jpeg', 'image/jpg'].includes(file.mimetype)) {
-      throw new BadRequestException('Only PNG or JPG images are supported.');
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.mimetype)) {
+      throw new BadRequestException('Only PNG, JPG, or WebP images are supported.');
     }
 
-    const normalizedMime = file.mimetype === 'image/jpg' ? 'image/jpeg' : file.mimetype;
-    const scan = await this.scanner.scanBuffer(file.buffer, normalizedMime);
+    let uploadBuffer = file.buffer;
+    let normalizedMime =
+      file.mimetype === 'image/jpg' ? 'image/jpeg' : file.mimetype;
+    if (file.mimetype === 'image/webp') {
+      uploadBuffer = await sharp(file.buffer).png().toBuffer();
+      normalizedMime = 'image/png';
+    }
+    const scan = await this.scanner.scanBuffer(uploadBuffer, normalizedMime);
     if (!scan.clean) {
       throw new BadRequestException('Uploaded image failed security check.');
     }
@@ -469,7 +483,7 @@ export class ShopsService {
 
     const ext = normalizedMime === 'image/png' ? 'png' : 'jpg';
     const key = `assets/${kind}/${shopId}-${Date.now()}.${ext}`;
-    await this.storage.putPublicAssetObject(key, file.buffer);
+    await this.storage.putPublicAssetObject(key, uploadBuffer);
 
     if (kind === 'logo') {
       await this.db.query(

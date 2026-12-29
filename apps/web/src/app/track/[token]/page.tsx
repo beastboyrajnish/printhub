@@ -107,6 +107,7 @@ export default function TrackOrderPage({
   const [simProvider, setSimProvider] = useState<GatewayProvider>('razorpay');
   const [verifyBusy, setVerifyBusy] = useState(false);
   const returnVerifyRef = useRef(false);
+  const autoCheckoutRef = useRef(false);
 
   async function handleStartGatewayPayment() {
     setPayBusy(true);
@@ -328,6 +329,16 @@ export default function TrackOrderPage({
       url.searchParams.delete('order_id');
       window.history.replaceState({}, '', url.pathname + url.search);
       void handleVerifyGatewayReturn(retOrderId);
+      return;
+    }
+    if (
+      url.searchParams.get('autocheckout') === '1' &&
+      !autoCheckoutRef.current
+    ) {
+      autoCheckoutRef.current = true;
+      url.searchParams.delete('autocheckout');
+      window.history.replaceState({}, '', url.pathname + url.search);
+      void handleStartGatewayPayment();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);

@@ -52,6 +52,7 @@ export class ShopsController {
     @Query('amount') amount?: string,
     @Query('note') note?: string,
     @Query('exact') exact?: string,
+    @Query('download') download?: string,
   ) {
     const { buffer, mimeType } = await this.shopsService.getShopUpiQrAsset(
       slug,
@@ -59,6 +60,14 @@ export class ShopsController {
     );
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Cache-Control', 'no-store');
+    if (download === '1' || download === 'true') {
+      const ext = mimeType === 'image/jpeg' ? 'jpg' : 'png';
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${slug}-upi-qr.${ext}"`,
+      );
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    }
     res.send(buffer);
   }
 
