@@ -369,7 +369,7 @@ export class PaymentsService {
         title: `Paid Online — ${params.orderCode}`,
         body:
           resolvedSource === 'platform'
-            ? `₹${params.totalAmount.toFixed(2)} verified via ${providerLabel} (Collected by PrintHub — settles to your payout account within 24h).`
+            ? `₹${params.totalAmount.toFixed(2)} verified via ${providerLabel} (Collected by PrinttHub — settles to your payout account within 24h).`
             : `₹${params.totalAmount.toFixed(2)} verified via ${providerLabel} (${params.gatewayPaymentId}).`,
         event: 'order.created',
         payload: {

@@ -1126,7 +1126,7 @@ export class OrdersService {
       orderId,
       orderCode: res.rows[0].order_code,
       title: 'Order Collected',
-      body: 'Thank you for using Print Hub!',
+      body: 'Thank you for using PrinttHub!',
       event: 'order.updated',
       payload: { status: 'collected' },
     });

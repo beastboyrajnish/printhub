@@ -64,7 +64,7 @@ export default function RegisterShopPage() {
         <div className="mt-8 grid gap-6 lg:grid-cols-5">
           <div className="rounded-2xl border border-blue-200 bg-blue-600 p-6 text-white lg:col-span-2">
             <span className="inline-block rounded-full bg-blue-500 px-3 py-1 text-xs font-semibold">
-              Print Hub Shop Plan
+              PrinttHub Shop Plan
             </span>
             <h1 className="mt-4 text-2xl font-bold">
               15-Day Free Trial

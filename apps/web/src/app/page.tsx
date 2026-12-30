@@ -84,7 +84,7 @@ export default async function HomePage() {
                 Scan the shop QR. Print in seconds.
               </h1>
               <p className="mt-4 text-base leading-relaxed text-slate-600 sm:text-lg">
-                Print Hub connects walk-in customers with local printing shops. No app
+                PrinttHub connects walk-in customers with local printing shops. No app
                 install, no customer account required—upload PDFs or Aadhaar cards,
                 preview exact prices set by the shop, pay via UPI or cash, and collect
                 your prints at the counter.

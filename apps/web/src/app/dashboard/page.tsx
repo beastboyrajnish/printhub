@@ -380,7 +380,7 @@ export default function ShopkeeperDashboardPage() {
     if (
       nextState === 'emergency_stopped' &&
       !confirm(
-        'Trigger EMERGENCY STOP? This immediately blocks all pending Print Hub job dispatches.',
+        'Trigger EMERGENCY STOP? This immediately blocks all pending PrinttHub job dispatches.',
       )
     ) {
       return;
@@ -729,12 +729,12 @@ export default function ShopkeeperDashboardPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                Print Hub Controls:
+                PrinttHub Controls:
               </span>
               <StatusBadge value={controlState} />
               {controlState !== 'running' && (
                 <span className="text-xs text-amber-800">
-                  New Print Hub dispatches are halted; active hardware finishes its current page unless stopped on the physical printer.
+                  New PrinttHub dispatches are halted; active hardware finishes its current page unless stopped on the physical printer.
                 </span>
               )}
             </div>
@@ -745,7 +745,7 @@ export default function ShopkeeperDashboardPage() {
                 disabled={controlState === 'running'}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
               >
-                <Play className="h-3.5 w-3.5" /> Start Print Hub Printing
+                <Play className="h-3.5 w-3.5" /> Start PrinttHub Printing
               </button>
               <button
                 onClick={() => setControlState('paused')}
@@ -804,7 +804,7 @@ export default function ShopkeeperDashboardPage() {
                 {overview.lastHeartbeatAt
                   ? ` (last seen ${new Date(overview.lastHeartbeatAt).toLocaleString()})`
                   : ' (no Windows PC paired yet)'}
-                . {activeOrders.length} active print job(s) cannot auto-print until Print Hub Local Agent is open and Connected on your Windows PC — or open <strong>Active Orders → Open Details</strong> to download &amp; print manually.
+                . {activeOrders.length} active print job(s) cannot auto-print until PrinttHub Local Agent is open and Connected on your Windows PC — or open <strong>Active Orders → Open Details</strong> to download &amp; print manually.
               </div>
               <button
                 type="button"

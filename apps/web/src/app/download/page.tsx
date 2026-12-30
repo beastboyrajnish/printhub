@@ -173,7 +173,7 @@ export default function DownloadAgentPage() {
             </div>
             <div>
               <h1 className="text-xl font-bold text-slate-900">
-                Download Print Hub Windows Local Agent
+                Download PrinttHub Windows Local Agent
               </h1>
               <p className="mt-1 text-sm text-slate-600">
                 Connects your Windows 10/11 USB, LAN, and Wi-Fi printers for instant silent printing and desktop popup alerts.

@@ -400,7 +400,7 @@ export default function ShopQrPage({
           href="/"
           className="mt-5 inline-block text-sm font-semibold text-blue-600 hover:underline"
         >
-          Back to Print Hub
+          Back to PrinttHub
         </Link>
       </div>
     );
@@ -1216,7 +1216,7 @@ export default function ShopQrPage({
                   ))}
 
                   <div className="flex justify-between text-xs text-slate-600">
-                    <span>Print Hub Platform Fee</span>
+                    <span>PrinttHub Platform Fee</span>
                     <span className="font-semibold text-emerald-700">₹0.00</span>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
@@ -1311,7 +1311,7 @@ export default function ShopQrPage({
                   <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
                     {shop.gateway?.source === 'shop'
                       ? `Direct merchant checkout via ${getGatewayLabel(shop.gateway?.provider)} (GPay, PhonePe, Paytm, UPI, Cards) for `
-                      : `Collected securely by PrintHub Gateway (${getGatewayLabel(shop.gateway?.provider)} — UPI, GPay, PhonePe, Paytm, Cards) for `}
+                      : `Collected securely by PrinttHub Gateway (${getGatewayLabel(shop.gateway?.provider)} — UPI, GPay, PhonePe, Paytm, Cards) for `}
                     <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong>
                     {shop.gateway?.source === 'shop'
                       ? ' — auto-verified & auto-refunded if rejected.'

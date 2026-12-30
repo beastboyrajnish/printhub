@@ -680,7 +680,7 @@ export class DocumentsService {
     const file = res.rows[0];
     if (file.deleted_at) {
       throw new NotFoundException(
-        'This file has already been deleted per Print Hub privacy retention policy.',
+        'This file has already been deleted per PrinttHub privacy retention policy.',
       );
     }
 

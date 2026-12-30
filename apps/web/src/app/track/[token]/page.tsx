@@ -217,7 +217,7 @@ export default function TrackOrderPage({
         keyId: gwOrder.keyId,
         amountPaise: gwOrder.amountPaise,
         gatewayOrderId: gwOrder.gatewayOrderId,
-        name: gwOrder.shopName || 'Print Hub',
+        name: gwOrder.shopName || 'PrinttHub',
         description: `Print Order ${gwOrder.orderCode}`,
         onSuccess: async (resp) => {
           await apiFetch(`/payments/track/${token}/gateway/verify`, {
@@ -510,7 +510,7 @@ export default function TrackOrderPage({
                   </p>
                   {payment.gatewaySource !== 'shop' && (
                     <p className="text-[11px] text-emerald-800">
-                      Collected safely by PrintHub Gateway on behalf of {shop.name}
+                      Collected safely by PrinttHub Gateway on behalf of {shop.name}
                       {payment.settlementStatus === 'settled'
                         ? ` (Settled${payment.settlementReference ? ` • Ref: ${payment.settlementReference}` : ''}).`
                         : ' (shopkeeper payout settles within 24 hours).'}
@@ -775,7 +775,7 @@ export default function TrackOrderPage({
           {complaintSent ? (
             <div className="mt-3 flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800">
               <CheckCircle2 className="h-4 w-4" />
-              Your report has been logged for Print Hub Platform Administrators.
+              Your report has been logged for PrinttHub Platform Administrators.
             </div>
           ) : (
             <form onSubmit={handleComplaint} className="mt-3 space-y-3">

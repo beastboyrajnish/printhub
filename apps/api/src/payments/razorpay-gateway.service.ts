@@ -1039,7 +1039,7 @@ export class RazorpayGatewayService {
             expireAfter: 1200,
             paymentFlow: {
               type: 'PG_CHECKOUT',
-              message: `Print Hub Order ${params.receipt}`.slice(0, 100),
+              message: `PrinttHub Order ${params.receipt}`.slice(0, 100),
               merchantUrls: { redirectUrl },
             },
             metaInfo: {
@@ -1717,7 +1717,7 @@ export class RazorpayGatewayService {
             refund_amount: Number(Math.max(1, params.amountInr).toFixed(2)),
             refund_id: refundId,
             refund_note: (
-              params.notes?.reason || 'Print Hub automatic refund'
+              params.notes?.reason || 'PrinttHub automatic refund'
             ).slice(0, 100),
           }),
         },

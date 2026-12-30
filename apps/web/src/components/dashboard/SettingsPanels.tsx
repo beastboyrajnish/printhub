@@ -526,7 +526,7 @@ export function UpiAndProfilePanel({
                   24-Hour Settlement Account (for Online Gateway Orders)
                 </p>
                 <p className="text-[11px] text-emerald-800">
-                  When customers pay via PrintHub Online Gateway, funds are collected on your behalf and settled here within 24 hours (₹0 PrintHub commission).
+                  When customers pay via PrinttHub Online Gateway, funds are collected on your behalf and settled here within 24 hours (₹0 PrinttHub commission).
                 </p>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700">
@@ -685,7 +685,7 @@ export function UpiAndProfilePanel({
               <p className="text-xs text-slate-600">
                 {gwConfig.effectiveSource === 'shop'
                   ? 'Currently using your own shop gateway keys (payments settle directly into your gateway account).'
-                  : 'Default Mode: PrintHub Platform Gateway collects GPay, PhonePe, Paytm, UPI & Card payments on your behalf and settles to your Payout UPI / Bank within 24 hours.'}
+                  : 'Default Mode: PrinttHub Platform Gateway collects GPay, PhonePe, Paytm, UPI & Card payments on your behalf and settles to your Payout UPI / Bank within 24 hours.'}
               </p>
             </div>
             <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-700">
@@ -726,7 +726,7 @@ export function UpiAndProfilePanel({
               Optional: Use Your Own Merchant Gateway API Keys (Direct Instant Settlement)
             </summary>
             <p className="mt-1 text-[11px] text-slate-600">
-              Leave these empty to let PrintHub collect online payments using the platform gateway and settle to you within 24 hours.
+              Leave these empty to let PrinttHub collect online payments using the platform gateway and settle to you within 24 hours.
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-4">
               <div>
@@ -1111,7 +1111,7 @@ export function SubscriptionPanel({
         keyId: gwOrder.keyId,
         amountPaise: gwOrder.amountPaise,
         gatewayOrderId: gwOrder.gatewayOrderId,
-        name: 'Print Hub Subscription',
+        name: 'PrinttHub Subscription',
         description: `${gwOrder.shopName} — Monthly Plan (30 Days)`,
         prefill: {
           email: gwOrder.contactEmail || undefined,
@@ -1186,7 +1186,7 @@ export function SubscriptionPanel({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Print Hub Shop Plan — ₹199 / month
+              PrinttHub Shop Plan — ₹199 / month
             </h2>
             <p className="mt-1 text-xs text-slate-600">
               15-day free trial • ₹0 customer platform fee • Separate from customer print payments.
@@ -1422,7 +1422,7 @@ export function MerchantSettlementsPanel({
             Online Gateway Collections &amp; 24-Hour Payouts
           </h1>
           <p className="text-xs text-slate-600">
-            Online payments collected by PrintHub Gateway on behalf of your shop are settled to your account within 24 hours (₹0 PrintHub commission).
+            Online payments collected by PrinttHub Gateway on behalf of your shop are settled to your account within 24 hours (₹0 PrinttHub commission).
           </p>
         </div>
         <button
@@ -1444,7 +1444,7 @@ export function MerchantSettlementsPanel({
           >
             Payments &amp; UPI QR
           </button>{' '}
-          so PrintHub Admin can settle your online collections within 24 hours.
+          so PrinttHub Admin can settle your online collections within 24 hours.
         </div>
       )}
 

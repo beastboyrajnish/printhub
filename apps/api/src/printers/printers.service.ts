@@ -208,16 +208,16 @@ export class PrintersService {
       severity: state === 'emergency_stopped' ? 'error' : state === 'paused' ? 'warning' : 'success',
       title:
         state === 'running'
-          ? 'Print Hub Printing Started'
+          ? 'PrinttHub Printing Started'
           : state === 'paused'
-            ? 'Print Hub Printing Paused'
+            ? 'PrinttHub Printing Paused'
             : 'EMERGENCY STOP Activated',
       body:
         state === 'running'
           ? 'Eligible queued jobs can now dispatch to printers without duplicating already printed jobs.'
           : state === 'paused'
             ? 'New jobs are held safely in the queue. Active physical printer hardware continues its current page unless stopped on the printer.'
-            : 'All pending Print Hub job dispatches have been blocked immediately.',
+            : 'All pending PrinttHub job dispatches have been blocked immediately.',
       event: 'printing_control.updated',
       payload: { printingControlState: state },
     });

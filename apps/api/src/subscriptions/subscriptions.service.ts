@@ -56,7 +56,7 @@ export class SubscriptionsService implements OnModuleInit, OnModuleDestroy {
       payments: paymentsRes.rows,
       gatewayStatus: await this.gateway.getStatus(),
       planDetails: {
-        name: 'Print Hub Shop Plan',
+        name: 'PrinttHub Shop Plan',
         priceInr: this.env.subscriptionPriceInr,
         trialDays: this.env.subscriptionTrialDays,
         customerPlatformFeeInr: 0,

@@ -85,7 +85,7 @@ export function PrinterManagementPanel({
           <div>
             <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Monitor className="h-5 w-5 text-blue-600" />
-              Print Hub Windows Local Agent
+              PrinttHub Windows Local Agent
             </h2>
             <p className="mt-1 text-xs text-slate-600">
               Connect your Windows PC to auto-detect USB, LAN, and Wi-Fi printers
@@ -118,7 +118,7 @@ export function PrinterManagementPanel({
         {pairingInfo && (
           <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm">
             <p className="text-xs font-semibold text-blue-900">
-              Enter this Pairing Code in the Print Hub Windows Local Agent Setup Wizard:
+              Enter this Pairing Code in the PrinttHub Windows Local Agent Setup Wizard:
             </p>
             <p className="mt-1 font-mono text-2xl font-bold tracking-widest text-blue-700">
               {pairingInfo.pairingCode}

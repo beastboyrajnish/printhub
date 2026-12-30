@@ -33,7 +33,7 @@ export function BrandLogo({
       </div>
       <div className="leading-tight">
         <span className={`${textSize} font-bold tracking-tight text-slate-900`}>
-          Print<span className="text-blue-600">Hub</span>
+          Printt<span className="text-blue-600">Hub</span>
         </span>
         {subtitle && (
           <p className="text-xs font-medium text-slate-500">{subtitle}</p>

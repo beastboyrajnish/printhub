@@ -64,7 +64,7 @@ function buildThemes(brandColor?: string): QrThemeSpec[] {
   return [
     {
       id: 'royal_blue',
-      name: 'PrintHub Classic',
+      name: 'PrinttHub Classic',
       tagline: 'Signature blue counter standee',
       bgTop: '#1E3A8A',
       bgBottom: '#2563EB',
@@ -352,14 +352,14 @@ export function ShopQrThemeStudio({
       ctx.fill();
       ctx.fillStyle = selectedTheme.isLight ? '#FFFFFF' : selectedTheme.titleColor;
       ctx.font = '700 26px system-ui, -apple-system, sans-serif';
-      ctx.fillText('PRINTHUB  SELF-SERVICE', W / 2, 104);
+      ctx.fillText('PRINTTHUB  SELF-SERVICE', W / 2, 104);
 
       // Shop Name
       ctx.fillStyle = selectedTheme.titleColor;
       ctx.font = '800 56px system-ui, -apple-system, sans-serif';
       const afterNameY = wrapCenteredText(
         ctx,
-        String(shop.name || 'Print Hub Shop'),
+        String(shop.name || 'PrinttHub Shop'),
         W / 2,
         196,
         W - 140,
@@ -548,7 +548,7 @@ export function ShopQrThemeStudio({
       <!doctype html>
       <html>
         <head>
-          <title>${shop.name} — Print Hub QR Poster</title>
+          <title>${shop.name} — PrinttHub QR Poster</title>
           <style>
             @page { size: A4 portrait; margin: 12mm; }
             body { margin: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #fff; }

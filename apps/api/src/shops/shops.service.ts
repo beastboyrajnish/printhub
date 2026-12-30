@@ -77,7 +77,7 @@ export class ShopsService {
 
     if (shop.status === 'suspended' || subStatus === 'suspended') {
       throw new ForbiddenException(
-        'This shop is temporarily unavailable on Print Hub.',
+        'This shop is temporarily unavailable on PrinttHub.',
       );
     }
 
@@ -221,7 +221,7 @@ export class ShopsService {
           .replace(/[^a-zA-Z0-9 ._-]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
-          .slice(0, 50) || 'PrintHub Shop';
+          .slice(0, 50) || 'PrinttHub Shop';
       const queryParts = [
         `pa=${encodeURIComponent(cleanUpiId)}`,
         `pn=${encodeURIComponent(cleanName)}`,
