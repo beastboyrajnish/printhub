@@ -1309,9 +1309,13 @@ export default function ShopQrPage({
                 paymentMethod === 'phonepe' ||
                 paymentMethod === 'paytm' ? (
                   <p className="mt-2.5 rounded-lg bg-blue-50 p-2.5 text-xs text-blue-900">
-                    Automatic verification via{' '}
-                    {getGatewayLabel(shop.gateway?.provider)} (GPay, PhonePe, Paytm, UPI, Cards) for{' '}
-                    <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong> — auto-refunded if rejected.
+                    {shop.gateway?.source === 'shop'
+                      ? `Direct merchant checkout via ${getGatewayLabel(shop.gateway?.provider)} (GPay, PhonePe, Paytm, UPI, Cards) for `
+                      : `Collected securely by PrintHub Gateway (${getGatewayLabel(shop.gateway?.provider)} — UPI, GPay, PhonePe, Paytm, Cards) for `}
+                    <strong>₹{priceSummary?.totalAmount.toFixed(2)}</strong>
+                    {shop.gateway?.source === 'shop'
+                      ? ' — auto-verified & auto-refunded if rejected.'
+                      : ' — auto-verified immediately & settled to this shop within 24 hours (auto-refunded if rejected).'}
                   </p>
                 ) : paymentMethod === 'upi' ? (
                   <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-950">

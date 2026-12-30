@@ -257,6 +257,10 @@ export function UpiAndProfilePanel({
     acceptanceMode: shop.acceptance_mode || 'auto',
     cashPolicy: shop.cash_policy || 'at_pickup',
     upiId: shop.upi_id || '',
+    payoutUpiId: shop.payout_upi_id || '',
+    payoutAccountHolder: shop.payout_account_holder || '',
+    payoutBankAccount: shop.payout_bank_account || '',
+    payoutBankIfsc: shop.payout_bank_ifsc || '',
   });
   const [msg, setMsg] = useState<string | null>(null);
   const [profileErr, setProfileErr] = useState<string | null>(null);
@@ -275,6 +279,10 @@ export function UpiAndProfilePanel({
       acceptanceMode: shop.acceptance_mode || 'auto',
       cashPolicy: shop.cash_policy || 'at_pickup',
       upiId: shop.upi_id || '',
+      payoutUpiId: shop.payout_upi_id || '',
+      payoutAccountHolder: shop.payout_account_holder || '',
+      payoutBankAccount: shop.payout_bank_account || '',
+      payoutBankIfsc: shop.payout_bank_ifsc || '',
     });
   }, [shop]);
   const [gwConfig, setGwConfig] = useState<{
@@ -501,7 +509,7 @@ export function UpiAndProfilePanel({
             <form onSubmit={saveProfile} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  Shop UPI ID
+                  Shop UPI ID (for Static UPI QR)
                 </label>
                 <input
                   type="text"
@@ -512,6 +520,81 @@ export function UpiAndProfilePanel({
                   placeholder="yourshop@upi"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5">
+                <p className="text-xs font-bold text-emerald-900">
+                  24-Hour Settlement Account (for Online Gateway Orders)
+                </p>
+                <p className="text-[11px] text-emerald-800">
+                  When customers pay via PrintHub Online Gateway, funds are collected on your behalf and settled here within 24 hours (₹0 PrintHub commission).
+                </p>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Payout UPI ID (defaults to Shop UPI ID if blank)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.payoutUpiId}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, payoutUpiId: e.target.value }))
+                    }
+                    placeholder={form.upiId || 'payout@okaxis'}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      A/C Holder Name
+                    </label>
+                    <input
+                      type="text"
+                      value={form.payoutAccountHolder}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          payoutAccountHolder: e.target.value,
+                        }))
+                      }
+                      placeholder="Optional for IMPS"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      Bank A/C No.
+                    </label>
+                    <input
+                      type="text"
+                      value={form.payoutBankAccount}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          payoutBankAccount: e.target.value,
+                        }))
+                      }
+                      placeholder="Optional"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      IFSC Code
+                    </label>
+                    <input
+                      type="text"
+                      value={form.payoutBankIfsc}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          payoutBankIfsc: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      placeholder="HDFC0001234"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs uppercase"
+                    />
+                  </div>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
@@ -600,11 +683,13 @@ export function UpiAndProfilePanel({
                 Automatic Payment Gateway (Cashfree / PhonePe PG / Paytm PG / Razorpay)
               </h3>
               <p className="text-xs text-slate-600">
-                Add your own Cashfree, PhonePe PG, Paytm PG, or Razorpay API credentials so GPay, PhonePe, Paytm &amp; Card payments verify automatically and settle into your account.
+                {gwConfig.effectiveSource === 'shop'
+                  ? 'Currently using your own shop gateway keys (payments settle directly into your gateway account).'
+                  : 'Default Mode: PrintHub Platform Gateway collects GPay, PhonePe, Paytm, UPI & Card payments on your behalf and settles to your Payout UPI / Bank within 24 hours.'}
               </p>
             </div>
             <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-700">
-              {gwConfig.effectiveProvider || gwConfig.provider} • {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource || 'platform'})
+              {gwConfig.effectiveProvider || gwConfig.provider} • {gwConfig.effectiveMode || 'checking'} ({gwConfig.effectiveSource === 'shop' ? 'Direct Shop Keys' : 'Platform 24h Settlement'})
             </span>
           </div>
 
@@ -636,108 +721,116 @@ export function UpiAndProfilePanel({
             </label>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Gateway Provider
-              </label>
-              <select
-                value={gwConfig.provider}
-                onChange={(e) =>
-                  setGwConfig((g) => ({
-                    ...g,
-                    provider: e.target.value as GatewayProvider,
-                  }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-              >
-                <option value="cashfree">Cashfree PG</option>
-                <option value="phonepe">PhonePe PG v2</option>
-                <option value="paytm">Paytm PG</option>
-                <option value="razorpay">Razorpay</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Environment
-              </label>
-              <select
-                value={gwConfig.environment}
-                onChange={(e) =>
-                  setGwConfig((g) => ({
-                    ...g,
-                    environment: e.target.value as GatewayEnvironment,
-                  }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-              >
-                <option value="sandbox">Sandbox (Test Keys)</option>
-                <option value="production">Production (Live Keys)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {gwConfig.provider === 'phonepe'
-                  ? 'PhonePe Client ID'
-                  : gwConfig.provider === 'paytm'
-                    ? 'Paytm Merchant ID (MID)'
-                    : gwConfig.provider === 'razorpay'
-                      ? 'Razorpay Key ID'
-                      : 'Cashfree App ID'}{' '}
-                (Optional)
-              </label>
-              <input
-                type="text"
-                value={gwConfig.keyId}
-                onChange={(e) =>
-                  setGwConfig((g) => ({ ...g, keyId: e.target.value }))
-                }
-                placeholder={
-                  gwConfig.provider === 'phonepe'
+          <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5" open={Boolean(gwConfig.keyId || gwConfig.hasKeySecret)}>
+            <summary className="cursor-pointer text-xs font-bold text-slate-800">
+              Optional: Use Your Own Merchant Gateway API Keys (Direct Instant Settlement)
+            </summary>
+            <p className="mt-1 text-[11px] text-slate-600">
+              Leave these empty to let PrintHub collect online payments using the platform gateway and settle to you within 24 hours.
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Gateway Provider
+                </label>
+                <select
+                  value={gwConfig.provider}
+                  onChange={(e) =>
+                    setGwConfig((g) => ({
+                      ...g,
+                      provider: e.target.value as GatewayProvider,
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="cashfree">Cashfree PG</option>
+                  <option value="phonepe">PhonePe PG v2</option>
+                  <option value="paytm">Paytm PG</option>
+                  <option value="razorpay">Razorpay</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Environment
+                </label>
+                <select
+                  value={gwConfig.environment}
+                  onChange={(e) =>
+                    setGwConfig((g) => ({
+                      ...g,
+                      environment: e.target.value as GatewayEnvironment,
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="sandbox">Sandbox (Test Keys)</option>
+                  <option value="production">Production (Live Keys)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {gwConfig.provider === 'phonepe'
                     ? 'PhonePe Client ID'
                     : gwConfig.provider === 'paytm'
                       ? 'Paytm Merchant ID (MID)'
                       : gwConfig.provider === 'razorpay'
-                        ? 'rzp_live_... or rzp_test_...'
-                        : 'Cashfree App ID (x-client-id)'
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {gwConfig.provider === 'phonepe'
-                  ? 'PhonePe Client Secret'
-                  : gwConfig.provider === 'paytm'
-                    ? 'Paytm Merchant Key'
-                    : gwConfig.provider === 'razorpay'
-                      ? 'Razorpay Key Secret'
-                      : 'Cashfree Secret Key'}{' '}
-                {gwConfig.hasKeySecret && (
-                  <span className="text-emerald-700">(Saved &amp; Encrypted)</span>
-                )}
-              </label>
-              <input
-                type="password"
-                value={gwConfig.keySecret}
-                onChange={(e) =>
-                  setGwConfig((g) => ({ ...g, keySecret: e.target.value }))
-                }
-                placeholder={
-                  gwConfig.hasKeySecret
-                    ? 'Leave blank to keep existing secret'
-                    : gwConfig.provider === 'phonepe'
-                      ? 'Enter PhonePe Client Secret'
+                        ? 'Razorpay Key ID'
+                        : 'Cashfree App ID'}{' '}
+                  (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={gwConfig.keyId}
+                  onChange={(e) =>
+                    setGwConfig((g) => ({ ...g, keyId: e.target.value }))
+                  }
+                  placeholder={
+                    gwConfig.provider === 'phonepe'
+                      ? 'PhonePe Client ID'
                       : gwConfig.provider === 'paytm'
-                        ? 'Enter Paytm Merchant Key'
+                        ? 'Paytm Merchant ID (MID)'
                         : gwConfig.provider === 'razorpay'
-                          ? 'Enter Razorpay Key Secret'
-                          : 'Enter Cashfree Secret Key (x-client-secret)'
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-              />
+                          ? 'rzp_live_... or rzp_test_...'
+                          : 'Cashfree App ID (x-client-id)'
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {gwConfig.provider === 'phonepe'
+                    ? 'PhonePe Client Secret'
+                    : gwConfig.provider === 'paytm'
+                      ? 'Paytm Merchant Key'
+                      : gwConfig.provider === 'razorpay'
+                        ? 'Razorpay Key Secret'
+                        : 'Cashfree Secret Key'}{' '}
+                  {gwConfig.hasKeySecret && (
+                    <span className="text-emerald-700">(Saved &amp; Encrypted)</span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={gwConfig.keySecret}
+                  onChange={(e) =>
+                    setGwConfig((g) => ({ ...g, keySecret: e.target.value }))
+                  }
+                  placeholder={
+                    gwConfig.hasKeySecret
+                      ? 'Leave blank to keep existing secret'
+                      : gwConfig.provider === 'phonepe'
+                        ? 'Enter PhonePe Client Secret'
+                        : gwConfig.provider === 'paytm'
+                          ? 'Enter Paytm Merchant Key'
+                          : gwConfig.provider === 'razorpay'
+                            ? 'Enter Razorpay Key Secret'
+                            : 'Enter Cashfree Secret Key (x-client-secret)'
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+                />
+              </div>
             </div>
-          </div>
+          </details>
 
           {gwMsg && (
             <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
@@ -1250,6 +1343,285 @@ export function SubscriptionPanel({
                     </td>
                     <td className="px-3 py-2">
                       <StatusBadge value={p.status} />
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function formatDueCountdown(dueAt?: string | null): { text: string; overdue: boolean } {
+  if (!dueAt) return { text: 'Within 24 hrs', overdue: false };
+  const diffMs = new Date(dueAt).getTime() - Date.now();
+  if (diffMs <= 0) {
+    const hrs = Math.max(1, Math.round(Math.abs(diffMs) / 3600_000));
+    return { text: `Overdue by ~${hrs}h`, overdue: true };
+  }
+  const hrs = Math.floor(diffMs / 3600_000);
+  const mins = Math.floor((diffMs % 3600_000) / 60_000);
+  return { text: `Due in ${hrs}h ${mins}m`, overdue: false };
+}
+
+export function MerchantSettlementsPanel({
+  token,
+  onOpenPayoutSettings,
+}: {
+  token: string;
+  onOpenPayoutSettings: () => void;
+}) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    apiFetch('/payments/settlements/me', { token })
+      .then((res) => {
+        setData(res);
+        setErr(null);
+      })
+      .catch((e) => {
+        setErr(
+          e instanceof Error
+            ? e.message
+            : '24-hour settlement tracking is unavailable on this server.',
+        );
+      });
+  }, [token]);
+
+  if (err) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-900">
+        {err}
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+        Loading 24-hour online gateway settlements...
+      </div>
+    );
+  }
+
+  const { payoutProfile, summary, pendingPayments, settlementHistory } = data;
+  const hasPayoutDest = Boolean(
+    payoutProfile?.payoutUpiId || payoutProfile?.payoutBankAccount,
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">
+            Online Gateway Collections &amp; 24-Hour Payouts
+          </h1>
+          <p className="text-xs text-slate-600">
+            Online payments collected by PrintHub Gateway on behalf of your shop are settled to your account within 24 hours (₹0 PrintHub commission).
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenPayoutSettings}
+          className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+        >
+          Update Payout UPI / Bank →
+        </button>
+      </div>
+
+      {!hasPayoutDest && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+          <strong>Action needed:</strong> Add your Payout UPI ID or Bank Account in{' '}
+          <button
+            type="button"
+            onClick={onOpenPayoutSettings}
+            className="underline font-bold"
+          >
+            Payments &amp; UPI QR
+          </button>{' '}
+          so PrintHub Admin can settle your online collections within 24 hours.
+        </div>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase text-slate-500">
+            Pending 24h Payout
+          </p>
+          <p className="mt-1 text-2xl font-bold text-blue-700">
+            ₹{Number(summary.pendingAmountInr || 0).toFixed(2)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {summary.pendingCount} order(s) •{' '}
+            {summary.overdueCount > 0 ? (
+              <span className="font-bold text-rose-600">
+                {summary.overdueCount} overdue
+              </span>
+            ) : (
+              formatDueCountdown(summary.nextDueAt).text
+            )}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase text-slate-500">
+            Total Settled to You
+          </p>
+          <p className="mt-1 text-2xl font-bold text-emerald-700">
+            ₹{Number(summary.settledAmountInr || 0).toFixed(2)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {summary.settledCount} order(s) settled
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase text-slate-500">
+            Direct Own-Gateway
+          </p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">
+            ₹{Number(summary.directGatewayAmountInr || 0).toFixed(2)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Using your own gateway keys
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase text-slate-500">
+            Payout Destination
+          </p>
+          <p className="mt-1 truncate font-mono text-xs font-bold text-slate-900">
+            {payoutProfile?.payoutUpiId ||
+              payoutProfile?.payoutBankAccount ||
+              'Not configured'}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {payoutProfile?.payoutBankIfsc
+              ? `IFSC: ${payoutProfile.payoutBankIfsc}`
+              : payoutProfile?.payoutUpiId
+                ? 'Instant UPI / IMPS payout'
+                : 'Add in Payments settings'}
+          </p>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="text-sm font-bold text-slate-900">
+          Pending Settlement Queue ({pendingPayments.length})
+        </h2>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-2">Order</th>
+                <th className="px-3 py-2">Amount</th>
+                <th className="px-3 py-2">Gateway / Txn ID</th>
+                <th className="px-3 py-2">Collected At</th>
+                <th className="px-3 py-2">24h SLA</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {pendingPayments.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
+                    All verified platform gateway collections have been settled!
+                  </td>
+                </tr>
+              ) : (
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                pendingPayments.map((p: any) => {
+                  const sla = formatDueCountdown(p.settlement_due_at);
+                  return (
+                    <tr key={p.id}>
+                      <td className="px-3 py-2 font-semibold text-slate-900">
+                        {p.order_code}
+                        <p className="text-[11px] font-normal text-slate-500">
+                          {p.customer_label}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2 font-bold text-slate-900">
+                        ₹{Number(p.amount).toFixed(2)}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span className="uppercase font-semibold">
+                          {p.payment_method}
+                        </span>
+                        {p.gateway_payment_id && (
+                          <p className="font-mono text-[10px] text-slate-500">
+                            {p.gateway_payment_id}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-slate-600">
+                        {p.verification_timestamp
+                          ? new Date(p.verification_timestamp).toLocaleString()
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            sla.overdue
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-blue-50 text-blue-700'
+                          }`}
+                        >
+                          {sla.text}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="text-sm font-bold text-slate-900">
+          Completed Settlement Batches ({settlementHistory.length})
+        </h2>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-2">Batch Code</th>
+                <th className="px-3 py-2">Orders</th>
+                <th className="px-3 py-2">Net Payout</th>
+                <th className="px-3 py-2">Destination</th>
+                <th className="px-3 py-2">UTR / Reference</th>
+                <th className="px-3 py-2">Settled At</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {settlementHistory.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
+                    No payouts recorded yet.
+                  </td>
+                </tr>
+              ) : (
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                settlementHistory.map((s: any) => (
+                  <tr key={s.id}>
+                    <td className="px-3 py-2 font-mono font-bold text-slate-900">
+                      {s.settlement_code}
+                    </td>
+                    <td className="px-3 py-2">{s.payment_count}</td>
+                    <td className="px-3 py-2 font-bold text-emerald-700">
+                      ₹{Number(s.net_payout_amount).toFixed(2)}
+                    </td>
+                    <td className="px-3 py-2 text-slate-700">
+                      {s.payout_destination}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-900">
+                      {s.payout_reference}
+                    </td>
+                    <td className="px-3 py-2 text-slate-600">
+                      {new Date(s.settled_at).toLocaleString()}
                     </td>
                   </tr>
                 ))

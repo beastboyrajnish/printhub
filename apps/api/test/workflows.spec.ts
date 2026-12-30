@@ -1455,5 +1455,155 @@ describe('Print Hub Complete End-to-End Workflows', () => {
           });
       }
     });
+
+    it('collects platform gateway payment on behalf of shopkeeper and settles within 24 hours', async () => {
+      try {
+        // Ensure platform gateway is active with simulator and shop has NO own keys (with simulatorEnabled: false on shop row)
+        await request(app.getHttpServer())
+          .put('/admin/payments/gateway')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            provider: 'cashfree',
+            environment: 'sandbox',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          })
+          .expect(200);
+
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            isEnabled: true,
+            simulatorEnabled: false,
+            clearKeys: true,
+          })
+          .expect(200);
+
+        // Save 24h payout UPI & bank account for shopkeeper
+        await request(app.getHttpServer())
+          .patch('/shops/me/profile')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            payoutUpiId: 'campuscopy-payout@okhdfcbank',
+            payoutAccountHolder: 'Campus Copy Center',
+            payoutBankAccount: '5010099887766',
+            payoutBankIfsc: 'HDFC0001234',
+          })
+          .expect(200);
+
+        // Public shop still sees Platform Gateway available even when shop row has simulatorEnabled=false
+        const pubShop = await request(app.getHttpServer())
+          .get('/shops/public/campus-copy-center')
+          .expect(200);
+        expect(pubShop.body.gateway.available).toBe(true);
+        expect(pubShop.body.gateway.source).toBe('platform');
+
+        // Customer places online order via platform gateway
+        const ordRes = await request(app.getHttpServer())
+          .post('/orders/shop/campus-copy-center')
+          .attach('document', samplePng, {
+            filename: 'settle-doc.png',
+            contentType: 'image/png',
+          })
+          .field(
+            'payload',
+            JSON.stringify({
+              customerLabel: 'Platform Settlement Customer',
+              templateType: 'normal',
+              copies: 1,
+              paperSize: 'A4',
+              colorMode: 'bw',
+              duplex: 'single',
+              paymentMethod: 'cashfree',
+            }),
+          )
+          .expect(201);
+
+        const gwCreate = await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/order`)
+          .send({ returnOrigin: 'https://upi-fix-printhub-web.rajnishkumargupta977.workers.dev' })
+          .expect(201);
+        expect(gwCreate.body.source).toBe('platform');
+
+        await request(app.getHttpServer())
+          .post(`/payments/track/${ordRes.body.trackingToken}/gateway/simulate`)
+          .send({ gatewayOrderId: gwCreate.body.gatewayOrderId })
+          .expect(201);
+
+        // Track response includes 24h settlement metadata
+        const tracked = await request(app.getHttpServer())
+          .get(`/orders/track/${ordRes.body.trackingToken}`)
+          .expect(200);
+        expect(tracked.body.payment.gatewaySource).toBe('platform');
+        expect(tracked.body.payment.settlementStatus).toBe('pending');
+        expect(tracked.body.payment.settlementDueAt).toBeTruthy();
+
+        // Shopkeeper sees pending 24h payout
+        const shopSettlementsBefore = await request(app.getHttpServer())
+          .get('/payments/settlements/me')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .expect(200);
+        expect(shopSettlementsBefore.body.payoutProfile.payoutUpiId).toBe(
+          'campuscopy-payout@okhdfcbank',
+        );
+        expect(shopSettlementsBefore.body.summary.pendingAmountInr).toBeGreaterThanOrEqual(
+          ordRes.body.totalAmount,
+        );
+
+        // Admin sees shop in 24h settlements queue & settles with UTR
+        const adminQueue = await request(app.getHttpServer())
+          .get('/admin/settlements')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        const shopQueueEntry = adminQueue.body.shopQueues.find(
+          (q: { shop_slug: string }) => q.shop_slug === 'campus-copy-center',
+        );
+        expect(shopQueueEntry).toBeTruthy();
+
+        const settleRes = await request(app.getHttpServer())
+          .post('/admin/settlements/settle-shop')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            shopId: shopQueueEntry.shop_id,
+            payoutMethod: 'upi',
+            payoutReference: 'UTR24H99887766',
+            notes: 'Settled within 24h SLA',
+          })
+          .expect(201);
+        expect(settleRes.body.ok).toBe(true);
+        expect(settleRes.body.settlement.payoutReference).toBe('UTR24H99887766');
+        expect(settleRes.body.settlement.payoutDestination).toBe(
+          'campuscopy-payout@okhdfcbank',
+        );
+
+        // Track & Shopkeeper ledger now reflect 'settled'
+        const trackedAfter = await request(app.getHttpServer())
+          .get(`/orders/track/${ordRes.body.trackingToken}`)
+          .expect(200);
+        expect(trackedAfter.body.payment.settlementStatus).toBe('settled');
+        expect(trackedAfter.body.payment.settlementReference).toBe('UTR24H99887766');
+
+        const shopSettlementsAfter = await request(app.getHttpServer())
+          .get('/payments/settlements/me')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .expect(200);
+        expect(shopSettlementsAfter.body.summary.pendingCount).toBe(0);
+        expect(shopSettlementsAfter.body.settlementHistory[0].payout_reference).toBe(
+          'UTR24H99887766',
+        );
+      } finally {
+        await request(app.getHttpServer())
+          .put('/shops/me/payment-gateway')
+          .set('Authorization', `Bearer ${shop1Token}`)
+          .send({
+            provider: 'cashfree',
+            isEnabled: true,
+            simulatorEnabled: true,
+            clearKeys: true,
+          });
+      }
+    });
   });
 });

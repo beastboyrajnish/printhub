@@ -58,6 +58,11 @@ interface TrackedOrderResponse {
     gatewayOrderId?: string | null;
     gatewayPaymentId?: string | null;
     gatewayRefundId?: string | null;
+    gatewaySource?: string | null;
+    settlementStatus?: string | null;
+    settlementDueAt?: string | null;
+    settledAt?: string | null;
+    settlementReference?: string | null;
   };
   items: Array<{
     id: string;
@@ -126,6 +131,10 @@ export default function TrackOrderPage({
         shopName: string;
       }>(`/payments/track/${token}/gateway/order`, {
         method: 'POST',
+        body: JSON.stringify({
+          returnOrigin:
+            typeof window !== 'undefined' ? window.location.origin : undefined,
+        }),
       });
 
       if (gwOrder.isSimulated) {
@@ -162,7 +171,13 @@ export default function TrackOrderPage({
             });
             await fetchOrder();
           },
-          onDismiss: () => setPayBusy(false),
+          onDismiss: async () => {
+            await fetchOrder();
+            setPayError(
+              'Payment window closed. If money was deducted, click Verify Payment Status.',
+            );
+            setPayBusy(false);
+          },
         });
         return;
       }
@@ -182,6 +197,13 @@ export default function TrackOrderPage({
               }),
             });
             await fetchOrder();
+          },
+          onDismiss: async () => {
+            await fetchOrder();
+            setPayError(
+              'Payment window closed. If money was deducted, click Verify Payment Status.',
+            );
+            setPayBusy(false);
           },
         });
         return;
@@ -481,9 +503,19 @@ export default function TrackOrderPage({
               </div>
 
               {order.paymentStatus === 'verified' ? (
-                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-                  <strong>Payment Verified Automatically</strong>
-                  {payment.gatewayPaymentId ? ` (Payment ID: ${payment.gatewayPaymentId})` : ''}. Your order is processed without manual verification delay.
+                <div className="mt-3 space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                  <p>
+                    <strong>Payment Verified Automatically</strong>
+                    {payment.gatewayPaymentId ? ` (Payment ID: ${payment.gatewayPaymentId})` : ''}. Your order is processed without manual verification delay.
+                  </p>
+                  {payment.gatewaySource !== 'shop' && (
+                    <p className="text-[11px] text-emerald-800">
+                      Collected safely by PrintHub Gateway on behalf of {shop.name}
+                      {payment.settlementStatus === 'settled'
+                        ? ` (Settled${payment.settlementReference ? ` • Ref: ${payment.settlementReference}` : ''}).`
+                        : ' (shopkeeper payout settles within 24 hours).'}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="mt-3 space-y-3">

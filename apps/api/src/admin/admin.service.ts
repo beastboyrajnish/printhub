@@ -56,6 +56,8 @@ export class AdminService {
        FROM complaints`,
     );
 
+    const settlementOverview = await this.payments.getAdminSettlementOverview();
+
     return {
       shops: shopsRes.rows[0],
       subscriptions: {
@@ -66,6 +68,7 @@ export class AdminService {
       },
       orders: ordersRes.rows[0],
       openComplaints: complaintsRes.rows[0].open_complaints,
+      settlements: settlementOverview,
     };
   }
 
@@ -351,6 +354,24 @@ export class AdminService {
 
   async refundOrderPayment(orderId: string, adminId: string, note?: string) {
     return this.payments.adminRefundOrder(orderId, adminId, note);
+  }
+
+  async getSettlementDashboard() {
+    return this.payments.getAdminSettlementDashboard();
+  }
+
+  async settleShopPayments(
+    adminId: string,
+    body: {
+      shopId: string;
+      paymentIds?: string[];
+      payoutMethod?: 'upi' | 'bank_transfer' | 'cashfree_payout' | 'manual';
+      payoutDestination?: string;
+      payoutReference: string;
+      notes?: string;
+    },
+  ) {
+    return this.payments.settleShopPayments(adminId, body);
   }
 
   async listComplaints() {

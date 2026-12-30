@@ -442,36 +442,37 @@ export class RazorpayGatewayService {
       };
     }
 
-    // 5. Built-in Test Simulator toggle (from Shop row, Platform row, or dev/test env)
-    const activeProvider = shopRow?.provider
-      ? shopProvider
-      : platformRow?.provider
-        ? platformProvider
+    // 5. Built-in Test Simulator toggle (Platform config governs fallback when shop has no own keys)
+    const activeProvider = platformRow?.provider
+      ? platformProvider
+      : shopRow?.provider
+        ? shopProvider
         : 'cashfree';
-    const activeEnv = shopRow?.environment
-      ? shopEnv
-      : platformRow?.environment
-        ? platformEnv
+    const activeEnv = platformRow?.environment
+      ? platformEnv
+      : shopRow?.environment
+        ? shopEnv
         : this.env.cashfreeEnvironment;
-    const simActive =
-      shopRow?.simulator_enabled ??
-      platformRow?.simulator_enabled ??
-      this.env.razorpaySimulatedCheckout;
+    const simActive = Boolean(
+      platformRow?.simulator_enabled ||
+        (shopRow?.simulator_enabled && shopRow?.is_enabled) ||
+        this.env.razorpaySimulatedCheckout,
+    );
 
     return {
       status: {
         provider: activeProvider,
         environment: activeEnv,
         configured: false,
-        available: Boolean(simActive),
+        available: simActive,
         isEnabled: shopRow ? shopRow.is_enabled : true,
         mode: simActive ? 'simulator' : 'unconfigured',
-        source: shopRow ? 'shop' : platformRow ? 'platform' : 'none',
+        source: platformRow ? 'platform' : 'none',
         keyId: null,
         webhookConfigured: Boolean(platformWebhook || this.env.razorpayWebhookSecret),
-        simulatorEnabled: Boolean(simActive),
-        supportsAutomaticVerification: Boolean(simActive),
-        supportsAutomaticRefund: Boolean(simActive),
+        simulatorEnabled: simActive,
+        supportsAutomaticVerification: simActive,
+        supportsAutomaticRefund: simActive,
       },
     };
   }
@@ -1090,6 +1091,17 @@ export class RazorpayGatewayService {
         .digest('hex')
         .slice(0, 14)}`;
 
+      let cashfreeReturnUrl = params.returnUrl;
+      if (cashfreeReturnUrl) {
+        try {
+          const parsed = new URL(cashfreeReturnUrl);
+          parsed.searchParams.set('cf_order_id', cfOrderId);
+          cashfreeReturnUrl = parsed.toString();
+        } catch {
+          // preserve raw returnUrl if non-URL
+        }
+      }
+
       const res = await fetch(`${this.getCashfreeBaseUrl(status.environment)}/orders`, {
         method: 'POST',
         headers: {
@@ -1110,8 +1122,8 @@ export class RazorpayGatewayService {
               ? { customer_name: params.customerName.slice(0, 80) }
               : {}),
           },
-          ...(params.returnUrl
-            ? { order_meta: { return_url: params.returnUrl } }
+          ...(cashfreeReturnUrl
+            ? { order_meta: { return_url: cashfreeReturnUrl } }
             : {}),
           ...(params.notes ? { order_tags: params.notes } : {}),
         }),

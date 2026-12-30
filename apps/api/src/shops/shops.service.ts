@@ -396,10 +396,23 @@ export class ShopsService {
       cashPolicy?: 'before_printing' | 'at_pickup';
       soundAlertsEnabled?: boolean;
       upiId?: string;
+      payoutUpiId?: string;
+      payoutAccountHolder?: string;
+      payoutBankAccount?: string;
+      payoutBankIfsc?: string;
     },
   ) {
     if (body.brandColor && !/^#[0-9A-Fa-f]{6}$/.test(body.brandColor)) {
       throw new BadRequestException('Brand colour must be a 6-digit hex code like #2563EB.');
+    }
+    const normalizedIfsc =
+      typeof body.payoutBankIfsc === 'string'
+        ? body.payoutBankIfsc.trim().toUpperCase()
+        : undefined;
+    if (normalizedIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(normalizedIfsc)) {
+      throw new BadRequestException(
+        'Bank IFSC must be an 11-character valid code like HDFC0001234.',
+      );
     }
 
     const res = await this.db.query(
@@ -415,6 +428,10 @@ export class ShopsService {
          cash_policy = COALESCE($10, cash_policy),
          sound_alerts_enabled = COALESCE($11, sound_alerts_enabled),
          upi_id = COALESCE($12, upi_id),
+         payout_upi_id = COALESCE($13, payout_upi_id),
+         payout_account_holder = COALESCE($14, payout_account_holder),
+         payout_bank_account = COALESCE($15, payout_bank_account),
+         payout_bank_ifsc = COALESCE($16, payout_bank_ifsc),
          updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
@@ -433,6 +450,14 @@ export class ShopsService {
           ? body.soundAlertsEnabled
           : null,
         body.upiId?.trim() ?? null,
+        typeof body.payoutUpiId === 'string' ? body.payoutUpiId.trim() : null,
+        typeof body.payoutAccountHolder === 'string'
+          ? body.payoutAccountHolder.trim()
+          : null,
+        typeof body.payoutBankAccount === 'string'
+          ? body.payoutBankAccount.trim()
+          : null,
+        typeof normalizedIfsc === 'string' ? normalizedIfsc : null,
       ],
     );
 

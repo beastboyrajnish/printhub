@@ -137,6 +137,7 @@ export async function openCashfreeCheckoutModal(params: {
   environment: GatewayEnvironment;
   paymentSessionId: string;
   onComplete: () => void | Promise<void>;
+  onDismiss?: () => void;
 }): Promise<void> {
   await loadCashfreeCheckoutScript();
   if (!window.Cashfree) {
@@ -151,6 +152,10 @@ export async function openCashfreeCheckoutModal(params: {
   });
   if (result?.error) {
     throw new Error(result.error.message || 'Cashfree checkout cancelled or failed.');
+  }
+  if (!result?.paymentDetails && !result?.redirect) {
+    params.onDismiss?.();
+    return;
   }
   await params.onComplete();
 }
@@ -203,29 +208,51 @@ export async function openPaytmCheckoutModal(params: {
   if (!window.Paytm?.CheckoutJS) {
     throw new Error('Paytm CheckoutJS unavailable.');
   }
-  await window.Paytm.CheckoutJS.init({
-    root: '',
-    flow: 'DEFAULT',
-    data: {
-      orderId: params.orderId,
-      token: params.txnToken,
-      tokenType: 'TXN_TOKEN',
-      amount: params.amountInr.toFixed(2),
-    },
-    handler: {
-      transactionStatus: async (data: Record<string, unknown>) => {
-        if (data?.STATUS === 'TXN_SUCCESS') {
-          await params.onComplete();
-        } else {
-          params.onDismiss?.();
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    window.Paytm!.CheckoutJS!
+      .init({
+        root: '',
+        flow: 'DEFAULT',
+        data: {
+          orderId: params.orderId,
+          token: params.txnToken,
+          tokenType: 'TXN_TOKEN',
+          amount: params.amountInr.toFixed(2),
+        },
+        handler: {
+          transactionStatus: async (data: Record<string, unknown>) => {
+            if (settled) return;
+            settled = true;
+            if (data?.STATUS === 'TXN_SUCCESS') {
+              try {
+                await params.onComplete();
+                resolve();
+              } catch (err) {
+                reject(err);
+              }
+            } else {
+              params.onDismiss?.();
+              resolve();
+            }
+          },
+          notifyMerchant: (eventName: string) => {
+            if (!settled && eventName === 'APP_CLOSED') {
+              settled = true;
+              params.onDismiss?.();
+              resolve();
+            }
+          },
+        },
+      })
+      .then(() => {
+        window.Paytm!.CheckoutJS!.invoke();
+      })
+      .catch((err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
         }
-      },
-      notifyMerchant: (eventName: string) => {
-        if (eventName === 'APP_CLOSED') {
-          params.onDismiss?.();
-        }
-      },
-    },
+      });
   });
-  window.Paytm.CheckoutJS.invoke();
 }

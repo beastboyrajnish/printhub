@@ -56,7 +56,34 @@ export class PaymentsService {
     };
   }
 
-  async createCustomerRazorpayOrder(trackingToken: string) {
+  private resolveReturnBaseUrl(rawOrigin?: string): string {
+    const candidate = rawOrigin?.trim();
+    if (candidate) {
+      try {
+        const parsed = new URL(candidate);
+        const host = parsed.hostname.toLowerCase();
+        const isHttp = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+        const isLocal = host === 'localhost' || host === '127.0.0.1';
+        const isPreviewOrHosted =
+          host.endsWith('.workers.dev') || host.endsWith('.vercel.app');
+        let matchesConfigured = false;
+        try {
+          const appHost = new URL(this.env.appPublicUrl).hostname.toLowerCase();
+          if (host === appHost) matchesConfigured = true;
+        } catch {
+          // ignore invalid env URL
+        }
+        if (isHttp && (isLocal || isPreviewOrHosted || matchesConfigured)) {
+          return parsed.origin;
+        }
+      } catch {
+        // ignore invalid origin
+      }
+    }
+    return this.env.appPublicUrl.replace(/\/+$/, '');
+  }
+
+  async createCustomerRazorpayOrder(trackingToken: string, returnOrigin?: string) {
     const tokenHash = this.crypto.hashToken(trackingToken);
     const res = await this.db.query<{
       id: string;
@@ -91,12 +118,13 @@ export class PaymentsService {
     }
 
     const amountInr = Number(order.total_amount);
+    const returnBase = this.resolveReturnBaseUrl(returnOrigin);
     const rzOrder = await this.gateway.createOrder({
       amountInr,
       receipt: order.order_code,
       shopId: order.shop_id,
       customerName: order.customer_label,
-      returnUrl: `${this.env.appPublicUrl}/track/${trackingToken}`,
+      returnUrl: `${returnBase}/track/${trackingToken}`,
       notes: {
         kind: 'customer_order',
         orderId: order.id,
@@ -105,16 +133,21 @@ export class PaymentsService {
       },
     });
 
+    const gatewaySource: 'shop' | 'platform' =
+      rzOrder.source === 'shop' ? 'shop' : 'platform';
+
     await this.db.query(
       `UPDATE payments
        SET gateway_order_id = $2,
            provider_name = $3,
+           gateway_source = $4,
            updated_at = NOW()
        WHERE order_id = $1`,
       [
         order.id,
         rzOrder.gatewayOrderId,
         rzOrder.isSimulated ? `${rzOrder.provider}_simulator` : rzOrder.provider,
+        gatewaySource,
       ],
     );
 
@@ -255,6 +288,20 @@ export class PaymentsService {
           : params.provider === 'paytm'
             ? 'Paytm'
             : 'Razorpay';
+
+    const payMeta = await this.db.query<{ gateway_source: string }>(
+      `SELECT gateway_source FROM payments WHERE order_id = $1`,
+      [params.orderId],
+    );
+    let resolvedSource: 'platform' | 'shop' =
+      payMeta.rows[0]?.gateway_source === 'shop' ? 'shop' : 'platform';
+    if (!payMeta.rows[0]?.gateway_source || payMeta.rows[0].gateway_source === 'none') {
+      const gwStatus = await this.gateway.getStatus(params.shopId);
+      resolvedSource = gwStatus.source === 'shop' ? 'shop' : 'platform';
+    }
+    const nextSettlementStatus =
+      resolvedSource === 'platform' ? 'pending' : 'not_applicable';
+
     await this.db.withTransaction(async (client) => {
       await client.query(
         `UPDATE payments
@@ -263,6 +310,12 @@ export class PaymentsService {
              gateway_order_id = $3,
              gateway_payment_id = $2,
              gateway_signature = COALESCE($4, gateway_signature),
+             gateway_source = $6::varchar,
+             settlement_status = $7::varchar,
+             settlement_due_at = CASE
+               WHEN $7::varchar = 'pending' THEN COALESCE(settlement_due_at, NOW() + INTERVAL '24 hours')
+               ELSE NULL
+             END,
              payment_timestamp = COALESCE(payment_timestamp, NOW()),
              verification_timestamp = NOW(),
              verification_note = $5,
@@ -274,6 +327,8 @@ export class PaymentsService {
           params.gatewayOrderId,
           params.signature,
           `Automatically verified via ${providerLabel} (${params.source})`,
+          resolvedSource,
+          nextSettlementStatus,
         ],
       );
 
@@ -309,7 +364,10 @@ export class PaymentsService {
         orderId: params.orderId,
         severity: 'success',
         title: `Paid Online — ${params.orderCode}`,
-        body: `₹${params.totalAmount.toFixed(2)} verified via ${providerLabel} (${params.gatewayPaymentId}).`,
+        body:
+          resolvedSource === 'platform'
+            ? `₹${params.totalAmount.toFixed(2)} verified via ${providerLabel} (Collected by PrintHub — settles to your payout account within 24h).`
+            : `₹${params.totalAmount.toFixed(2)} verified via ${providerLabel} (${params.gatewayPaymentId}).`,
         event: 'order.created',
         payload: {
           orderId: params.orderId,
@@ -442,6 +500,15 @@ export class PaymentsService {
              gateway_refund_id = $2,
              refund_instructions = $3,
              verification_note = COALESCE($4, verification_note),
+             settlement_status = CASE
+               WHEN settlement_status = 'settled' THEN 'settled'
+               ELSE 'cancelled'
+             END,
+             settlement_note = CASE
+               WHEN settlement_status = 'settled'
+                 THEN COALESCE(settlement_note, 'Refunded after settlement — adjust manually if needed')
+               ELSE 'Excluded from payout due to customer refund'
+             END,
              updated_at = NOW()
          WHERE order_id = $1`,
         [params.orderId, refund.refundId, noteText, params.reason || null],
@@ -1434,6 +1501,375 @@ export class PaymentsService {
       [shopId],
     );
     return res.rows;
+  }
+
+  async getShopSettlementSummary(shopId: string) {
+    const shopRes = await this.db.query<{
+      upi_id: string | null;
+      payout_upi_id: string | null;
+      payout_account_holder: string | null;
+      payout_bank_account: string | null;
+      payout_bank_ifsc: string | null;
+    }>(
+      `SELECT upi_id, payout_upi_id, payout_account_holder, payout_bank_account, payout_bank_ifsc
+       FROM shops WHERE id = $1`,
+      [shopId],
+    );
+    if (shopRes.rowCount === 0) {
+      throw new NotFoundException('Shop not found.');
+    }
+    const shopRow = shopRes.rows[0];
+
+    const summaryRes = await this.db.query<{
+      pending_amount: string;
+      pending_count: string;
+      overdue_count: string;
+      next_due_at: string | null;
+      settled_amount: string;
+      settled_count: string;
+      direct_amount: string;
+    }>(
+      `SELECT
+         COALESCE(SUM(amount) FILTER (WHERE settlement_status = 'pending' AND verification_status = 'verified'), 0)::numeric(12,2) AS pending_amount,
+         COUNT(*) FILTER (WHERE settlement_status = 'pending' AND verification_status = 'verified')::int AS pending_count,
+         COUNT(*) FILTER (WHERE settlement_status = 'pending' AND verification_status = 'verified' AND settlement_due_at < NOW())::int AS overdue_count,
+         MIN(settlement_due_at) FILTER (WHERE settlement_status = 'pending' AND verification_status = 'verified') AS next_due_at,
+         COALESCE(SUM(amount) FILTER (WHERE settlement_status = 'settled'), 0)::numeric(12,2) AS settled_amount,
+         COUNT(*) FILTER (WHERE settlement_status = 'settled')::int AS settled_count,
+         COALESCE(SUM(amount) FILTER (WHERE gateway_source = 'shop' AND verification_status = 'verified'), 0)::numeric(12,2) AS direct_amount
+       FROM payments
+       WHERE shop_id = $1`,
+      [shopId],
+    );
+
+    const pendingRes = await this.db.query(
+      `SELECT p.id, p.order_id, o.order_code, o.customer_label, o.status AS order_status,
+              p.amount, p.payment_method, p.provider_name, p.gateway_payment_id,
+              p.payment_timestamp, p.verification_timestamp, p.settlement_due_at,
+              p.settlement_status
+       FROM payments p
+       JOIN orders o ON o.id = p.order_id
+       WHERE p.shop_id = $1
+         AND p.gateway_source IN ('platform', 'env')
+         AND p.verification_status = 'verified'
+         AND p.settlement_status = 'pending'
+       ORDER BY p.settlement_due_at ASC NULLS LAST, p.created_at DESC
+       LIMIT 100`,
+      [shopId],
+    );
+
+    const historyRes = await this.db.query(
+      `SELECT id, settlement_code, gross_amount, platform_fee, net_payout_amount,
+              payment_count, payout_method, payout_destination, payout_reference,
+              status, notes, settled_at
+       FROM merchant_settlements
+       WHERE shop_id = $1
+       ORDER BY settled_at DESC
+       LIMIT 50`,
+      [shopId],
+    );
+
+    const sum = summaryRes.rows[0];
+    return {
+      payoutProfile: {
+        payoutUpiId: shopRow.payout_upi_id || shopRow.upi_id || null,
+        hasExplicitPayoutUpi: Boolean(shopRow.payout_upi_id),
+        fallbackUpiId: shopRow.upi_id || null,
+        payoutAccountHolder: shopRow.payout_account_holder || null,
+        payoutBankAccount: shopRow.payout_bank_account || null,
+        payoutBankIfsc: shopRow.payout_bank_ifsc || null,
+      },
+      summary: {
+        pendingAmountInr: Number(sum.pending_amount || 0),
+        pendingCount: Number(sum.pending_count || 0),
+        overdueCount: Number(sum.overdue_count || 0),
+        nextDueAt: sum.next_due_at,
+        settledAmountInr: Number(sum.settled_amount || 0),
+        settledCount: Number(sum.settled_count || 0),
+        directGatewayAmountInr: Number(sum.direct_amount || 0),
+      },
+      pendingPayments: pendingRes.rows,
+      settlementHistory: historyRes.rows,
+    };
+  }
+
+  async getAdminSettlementOverview() {
+    const res = await this.db.query<{
+      pending_amount: string;
+      pending_count: string;
+      overdue_count: string;
+      due_soon_count: string;
+      settled_amount: string;
+      settled_batches: string;
+    }>(
+      `SELECT
+         COALESCE(SUM(amount) FILTER (WHERE gateway_source IN ('platform', 'env') AND verification_status = 'verified' AND settlement_status = 'pending'), 0)::numeric(12,2) AS pending_amount,
+         COUNT(*) FILTER (WHERE gateway_source IN ('platform', 'env') AND verification_status = 'verified' AND settlement_status = 'pending')::int AS pending_count,
+         COUNT(*) FILTER (WHERE gateway_source IN ('platform', 'env') AND verification_status = 'verified' AND settlement_status = 'pending' AND settlement_due_at < NOW())::int AS overdue_count,
+         COUNT(*) FILTER (WHERE gateway_source IN ('platform', 'env') AND verification_status = 'verified' AND settlement_status = 'pending' AND settlement_due_at >= NOW() AND settlement_due_at <= NOW() + INTERVAL '6 hours')::int AS due_soon_count,
+         COALESCE((SELECT SUM(net_payout_amount) FROM merchant_settlements WHERE status = 'settled'), 0)::numeric(12,2) AS settled_amount,
+         COALESCE((SELECT COUNT(*) FROM merchant_settlements WHERE status = 'settled'), 0)::int AS settled_batches
+       FROM payments`,
+    );
+    const row = res.rows[0];
+    return {
+      pendingAmountInr: Number(row.pending_amount || 0),
+      pendingPaymentsCount: Number(row.pending_count || 0),
+      overdueCount: Number(row.overdue_count || 0),
+      dueWithin6HoursCount: Number(row.due_soon_count || 0),
+      totalSettledAmountInr: Number(row.settled_amount || 0),
+      totalSettledBatches: Number(row.settled_batches || 0),
+    };
+  }
+
+  async getAdminSettlementDashboard() {
+    const [summary, shopQueuesRes, pendingPaymentsRes, historyRes] =
+      await Promise.all([
+        this.getAdminSettlementOverview(),
+        this.db.query(
+          `SELECT s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug,
+                  s.contact_phone, s.upi_id, s.payout_upi_id,
+                  s.payout_account_holder, s.payout_bank_account, s.payout_bank_ifsc,
+                  COUNT(p.id)::int AS pending_count,
+                  COALESCE(SUM(p.amount), 0)::numeric(12,2) AS pending_amount_inr,
+                  MIN(COALESCE(p.verification_timestamp, p.payment_timestamp, p.created_at)) AS oldest_collected_at,
+                  MIN(p.settlement_due_at) AS earliest_due_at,
+                  COUNT(*) FILTER (WHERE p.settlement_due_at < NOW())::int AS overdue_count,
+                  ARRAY_AGG(p.id ORDER BY p.created_at ASC) AS payment_ids
+           FROM payments p
+           JOIN shops s ON s.id = p.shop_id
+           WHERE p.gateway_source IN ('platform', 'env')
+             AND p.verification_status = 'verified'
+             AND p.settlement_status = 'pending'
+           GROUP BY s.id
+           ORDER BY MIN(p.settlement_due_at) ASC NULLS LAST, MIN(p.created_at) ASC`,
+        ),
+        this.db.query(
+          `SELECT p.id, p.order_id, p.shop_id, s.name AS shop_name, s.slug AS shop_slug,
+                  o.order_code, o.customer_label, p.amount, p.payment_method,
+                  p.provider_name, p.gateway_order_id, p.gateway_payment_id,
+                  p.verification_timestamp, p.settlement_due_at,
+                  (p.settlement_due_at IS NOT NULL AND p.settlement_due_at < NOW()) AS is_overdue
+           FROM payments p
+           JOIN orders o ON o.id = p.order_id
+           JOIN shops s ON s.id = p.shop_id
+           WHERE p.gateway_source IN ('platform', 'env')
+             AND p.verification_status = 'verified'
+             AND p.settlement_status = 'pending'
+           ORDER BY p.settlement_due_at ASC NULLS LAST, p.created_at ASC
+           LIMIT 200`,
+        ),
+        this.db.query(
+          `SELECT ms.*, s.name AS shop_name, s.slug AS shop_slug
+           FROM merchant_settlements ms
+           JOIN shops s ON s.id = ms.shop_id
+           ORDER BY ms.settled_at DESC
+           LIMIT 100`,
+        ),
+      ]);
+
+    return {
+      summary,
+      shopQueues: shopQueuesRes.rows,
+      pendingPayments: pendingPaymentsRes.rows,
+      settlementHistory: historyRes.rows,
+    };
+  }
+
+  async settleShopPayments(
+    adminId: string,
+    body: {
+      shopId: string;
+      paymentIds?: string[];
+      payoutMethod?: 'upi' | 'bank_transfer' | 'cashfree_payout' | 'manual';
+      payoutDestination?: string;
+      payoutReference: string;
+      notes?: string;
+    },
+  ) {
+    if (!body.shopId) {
+      throw new BadRequestException('shopId is required.');
+    }
+    const cleanRef = body.payoutReference?.trim();
+    if (!cleanRef || cleanRef.length < 3) {
+      throw new BadRequestException(
+        'Enter a valid Payout Reference / UTR (at least 3 characters).',
+      );
+    }
+    const payoutMethod: 'upi' | 'bank_transfer' | 'cashfree_payout' | 'manual' =
+      body.payoutMethod &&
+      ['upi', 'bank_transfer', 'cashfree_payout', 'manual'].includes(
+        body.payoutMethod,
+      )
+        ? body.payoutMethod
+        : 'upi';
+
+    const cleanNotes = body.notes?.trim() || null;
+
+    const settled = await this.db.withTransaction(async (client) => {
+      const shopRes = await client.query<{
+        id: string;
+        name: string;
+        slug: string;
+        upi_id: string | null;
+        payout_upi_id: string | null;
+        payout_account_holder: string | null;
+        payout_bank_account: string | null;
+        payout_bank_ifsc: string | null;
+      }>(
+        `SELECT id, name, slug, upi_id, payout_upi_id, payout_account_holder, payout_bank_account, payout_bank_ifsc
+         FROM shops WHERE id = $1`,
+        [body.shopId],
+      );
+      if (shopRes.rowCount === 0) {
+        throw new NotFoundException('Shop not found.');
+      }
+      const shop = shopRes.rows[0];
+
+      const filterIds =
+        Array.isArray(body.paymentIds) && body.paymentIds.length > 0
+          ? body.paymentIds
+          : null;
+
+      const payRes = await client.query<{ id: string; order_id: string; amount: string }>(
+        filterIds
+          ? `SELECT id, order_id, amount
+             FROM payments
+             WHERE shop_id = $1
+               AND id = ANY($2::uuid[])
+               AND gateway_source IN ('platform', 'env')
+               AND verification_status = 'verified'
+               AND settlement_status = 'pending'
+             ORDER BY created_at ASC
+             FOR UPDATE`
+          : `SELECT id, order_id, amount
+             FROM payments
+             WHERE shop_id = $1
+               AND gateway_source IN ('platform', 'env')
+               AND verification_status = 'verified'
+               AND settlement_status = 'pending'
+             ORDER BY created_at ASC
+             FOR UPDATE`,
+        filterIds ? [body.shopId, filterIds] : [body.shopId],
+      );
+
+      if (payRes.rowCount === 0) {
+        throw new BadRequestException(
+          'No pending platform-collected payments found to settle for this shop.',
+        );
+      }
+
+      const grossAmount = Number(
+        payRes.rows
+          .reduce((sum, row) => sum + Number(row.amount || 0), 0)
+          .toFixed(2),
+      );
+      const paymentIds = payRes.rows.map((r) => r.id);
+
+      let destination = body.payoutDestination?.trim() || '';
+      if (!destination) {
+        if (payoutMethod === 'bank_transfer' && shop.payout_bank_account) {
+          destination = `${shop.payout_account_holder || shop.name} • A/C ${shop.payout_bank_account}${shop.payout_bank_ifsc ? ` (${shop.payout_bank_ifsc})` : ''}`;
+        } else if (shop.payout_upi_id || shop.upi_id) {
+          destination = (shop.payout_upi_id || shop.upi_id)!;
+        } else if (shop.payout_bank_account) {
+          destination = `${shop.payout_account_holder || shop.name} • A/C ${shop.payout_bank_account}${shop.payout_bank_ifsc ? ` (${shop.payout_bank_ifsc})` : ''}`;
+        } else {
+          destination = 'Shop Payout Account';
+        }
+      }
+
+      const now = new Date();
+      const yymmdd = [
+        String(now.getUTCFullYear()).slice(-2),
+        String(now.getUTCMonth() + 1).padStart(2, '0'),
+        String(now.getUTCDate()).padStart(2, '0'),
+      ].join('');
+      const settlementCode = `STL-${yymmdd}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+      const batchRes = await client.query<{
+        id: string;
+        settlement_code: string;
+        settled_at: string;
+      }>(
+        `INSERT INTO merchant_settlements (
+          settlement_code, shop_id, gross_amount, platform_fee, net_payout_amount,
+          payment_count, payout_method, payout_destination, payout_reference,
+          status, notes, settled_by_admin_id
+        ) VALUES ($1, $2, $3, 0.00, $3, $4, $5, $6, $7, 'settled', $8, $9)
+        RETURNING id, settlement_code, settled_at`,
+        [
+          settlementCode,
+          body.shopId,
+          grossAmount,
+          paymentIds.length,
+          payoutMethod,
+          destination,
+          cleanRef,
+          cleanNotes,
+          adminId,
+        ],
+      );
+      const batch = batchRes.rows[0];
+
+      await client.query(
+        `UPDATE payments
+         SET settlement_status = 'settled',
+             settled_at = $2,
+             settlement_batch_id = $3,
+             settlement_reference = $4,
+             settlement_note = COALESCE($5, settlement_note),
+             updated_at = NOW()
+         WHERE id = ANY($1::uuid[])`,
+        [paymentIds, batch.settled_at, batch.id, cleanRef, cleanNotes],
+      );
+
+      return {
+        settlementId: batch.id,
+        settlementCode: batch.settlement_code,
+        shopId: shop.id,
+        shopName: shop.name,
+        paymentCount: paymentIds.length,
+        grossAmount,
+        netPayoutAmount: grossAmount,
+        payoutMethod,
+        payoutDestination: destination,
+        payoutReference: cleanRef,
+        settledAt: batch.settled_at,
+      };
+    });
+
+    await Promise.all([
+      this.notifications.notifyShop({
+        shopId: settled.shopId,
+        severity: 'success',
+        title: `24h Settlement Completed — ${settled.settlementCode}`,
+        body: `₹${settled.netPayoutAmount.toFixed(2)} (${settled.paymentCount} online order(s)) settled to ${settled.payoutDestination} • UTR/Ref: ${settled.payoutReference}.`,
+        event: 'order.updated',
+        payload: {
+          settlementCode: settled.settlementCode,
+          netPayoutAmount: settled.netPayoutAmount,
+          payoutReference: settled.payoutReference,
+        },
+      }),
+      this.audit.log({
+        actorType: 'admin',
+        actorId: adminId,
+        shopId: settled.shopId,
+        action: 'admin.merchant_settlement_paid',
+        resourceType: 'merchant_settlement',
+        resourceId: settled.settlementId,
+        metadata: {
+          settlementCode: settled.settlementCode,
+          paymentCount: settled.paymentCount,
+          netPayoutAmount: settled.netPayoutAmount,
+          payoutReference: settled.payoutReference,
+          payoutMethod: settled.payoutMethod,
+        },
+      }),
+    ]);
+
+    return { ok: true, settlement: settled };
   }
 
   createManualRefundInstructions(amount: number, ref?: string | null): string {

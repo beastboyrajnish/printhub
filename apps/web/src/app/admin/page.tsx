@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   Trash2,
   KeyRound,
+  IndianRupee,
 } from 'lucide-react';
 import { ApiError, apiFetch, clearStoredAuth, getStoredAuth } from '@/lib/api';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -27,6 +28,7 @@ type AdminTab =
   | 'subscriptions'
   | 'orders'
   | 'gateway'
+  | 'settlements'
   | 'payments'
   | 'complaints';
 
@@ -100,11 +102,38 @@ export default function AdminDashboardPage() {
   const [gwErr, setGwErr] = useState<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [complaints, setComplaints] = useState<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [settlementsData, setSettlementsData] = useState<{
+    summary?: {
+      pendingAmountInr: number;
+      pendingPaymentsCount: number;
+      overdueCount: number;
+      dueWithin6HoursCount: number;
+      totalSettledAmountInr: number;
+      totalSettledBatches: number;
+    };
+    shopQueues: any[];
+    pendingPayments: any[];
+    settlementHistory: any[];
+  } | null>(null);
+  const [settleShopId, setSettleShopId] = useState<string | null>(null);
+  const [settleForm, setSettleForm] = useState<{
+    payoutMethod: 'upi' | 'bank_transfer' | 'cashfree_payout' | 'manual';
+    payoutReference: string;
+    notes: string;
+  }>({
+    payoutMethod: 'upi',
+    payoutReference: '',
+    notes: '',
+  });
+  const [settleBusy, setSettleBusy] = useState(false);
+  const [settleMsg, setSettleMsg] = useState<string | null>(null);
+  const [settleErr, setSettleErr] = useState<string | null>(null);
 
   async function loadAll(authToken: string) {
     setLoading(true);
     try {
-      const [ov, sh, sub, ord, pay, comp] = await Promise.all([
+      const [ov, sh, sub, ord, pay, comp, stl] = await Promise.all([
         apiFetch('/admin/overview', { token: authToken }),
         apiFetch<unknown[]>('/admin/shops', { token: authToken }),
         apiFetch<unknown[]>('/admin/subscriptions', { token: authToken }),
@@ -116,12 +145,26 @@ export default function AdminDashboardPage() {
           { token: authToken },
         ),
         apiFetch<unknown[]>('/admin/complaints', { token: authToken }),
+        apiFetch<{
+          summary?: {
+            pendingAmountInr: number;
+            pendingPaymentsCount: number;
+            overdueCount: number;
+            dueWithin6HoursCount: number;
+            totalSettledAmountInr: number;
+            totalSettledBatches: number;
+          };
+          shopQueues: unknown[];
+          pendingPayments: unknown[];
+          settlementHistory: unknown[];
+        }>('/admin/settlements', { token: authToken }).catch(() => null),
       ]);
       setOverview(ov);
       setShops(sh);
       setSubscriptions(sub);
       setOrdersData(ord);
       setPaymentsData(pay);
+      setSettlementsData(stl);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const pg = (pay as any)?.platformGatewayConfig;
       if (pg) {
@@ -326,6 +369,45 @@ export default function AdminDashboardPage() {
     loadAll(token);
   }
 
+  async function submitShopSettlement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || !settleShopId) return;
+    setSettleBusy(true);
+    setSettleMsg(null);
+    setSettleErr(null);
+    try {
+      const res = await apiFetch<{
+        settlement: {
+          settlementCode: string;
+          netPayoutAmount: number;
+          shopName: string;
+          payoutReference: string;
+        };
+      }>('/admin/settlements/settle-shop', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          shopId: settleShopId,
+          payoutMethod: settleForm.payoutMethod,
+          payoutReference: settleForm.payoutReference,
+          notes: settleForm.notes || undefined,
+        }),
+      });
+      setSettleMsg(
+        `Settled ₹${res.settlement.netPayoutAmount.toFixed(2)} for ${res.settlement.shopName} (${res.settlement.settlementCode} • Ref: ${res.settlement.payoutReference}).`,
+      );
+      setSettleShopId(null);
+      setSettleForm({ payoutMethod: 'upi', payoutReference: '', notes: '' });
+      await loadAll(token);
+    } catch (err) {
+      setSettleErr(
+        err instanceof Error ? err.message : 'Failed to settle shop payout.',
+      );
+    } finally {
+      setSettleBusy(false);
+    }
+  }
+
   if (loading && !overview) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
@@ -340,6 +422,7 @@ export default function AdminDashboardPage() {
     { id: 'subscriptions', label: 'Subscriptions & Trials', icon: <ShieldCheck className="h-4 w-4" /> },
     { id: 'orders', label: 'Orders & Print Failures', icon: <FileWarning className="h-4 w-4" /> },
     { id: 'gateway', label: 'Payment Gateway', icon: <KeyRound className="h-4 w-4" /> },
+    { id: 'settlements', label: '24h Shop Settlements', icon: <IndianRupee className="h-4 w-4" /> },
     { id: 'payments', label: 'Payment Records', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'complaints', label: 'Complaints & Disputes', icon: <AlertTriangle className="h-4 w-4" /> },
   ];
@@ -433,6 +516,29 @@ export default function AdminDashboardPage() {
                   {overview.orders.refund_pending_orders} refund-pending orders
                 </p>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-white p-5 shadow-sm">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <IndianRupee className="h-4 w-4 text-emerald-600" />
+                  24h Shopkeeper Settlements Due: ₹
+                  {Number(overview.settlements?.pendingAmountInr || 0).toFixed(2)}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {overview.settlements?.pendingPaymentsCount || 0} platform-collected online order(s) awaiting payout
+                  {overview.settlements?.overdueCount
+                    ? ` • ${overview.settlements.overdueCount} overdue (>24h)`
+                    : ' • Settle within 24 hours of payment.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('settlements')}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                Open 24h Settlements Queue →
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
@@ -908,6 +1014,318 @@ export default function AdminDashboardPage() {
                 </div>
               </form>
             </div>
+          </div>
+        )}
+
+        {tab === 'settlements' && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                24-Hour Shopkeeper Settlements Queue
+              </h1>
+              <p className="text-xs text-slate-600">
+                Online payments collected via the Platform Gateway on behalf of shopkeepers must be settled to the shop&apos;s UPI / Bank Account within 24 hours.
+              </p>
+            </div>
+
+            {!settlementsData ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-900">
+                Settlement endpoints are not live on the connected API server yet.
+              </div>
+            ) : (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Pending Payout Total
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-blue-700">
+                      ₹{Number(settlementsData.summary?.pendingAmountInr || 0).toFixed(2)}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {settlementsData.summary?.pendingPaymentsCount || 0} order(s) across{' '}
+                      {settlementsData.shopQueues.length} shop(s)
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Overdue (&gt;24 Hours)
+                    </p>
+                    <p
+                      className={`mt-1 text-2xl font-bold ${
+                        (settlementsData.summary?.overdueCount || 0) > 0
+                          ? 'text-rose-600'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      {settlementsData.summary?.overdueCount || 0}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      24-hour SLA breach count
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Due Within 6 Hours
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-amber-700">
+                      {settlementsData.summary?.dueWithin6HoursCount || 0}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Upcoming SLA deadlines
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Total Settled to Shops
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-emerald-700">
+                      ₹{Number(settlementsData.summary?.totalSettledAmountInr || 0).toFixed(2)}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {settlementsData.summary?.totalSettledBatches || 0} payout batch(es)
+                    </p>
+                  </div>
+                </div>
+
+                {settleMsg && (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+                    {settleMsg}
+                  </p>
+                )}
+                {settleErr && (
+                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+                    {settleErr}
+                  </p>
+                )}
+
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Shops Awaiting 24h Settlement ({settlementsData.shopQueues.length})
+                  </h2>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2.5">Shop</th>
+                          <th className="px-3 py-2.5">Payout UPI / Bank Account</th>
+                          <th className="px-3 py-2.5">Orders</th>
+                          <th className="px-3 py-2.5">Amount Due</th>
+                          <th className="px-3 py-2.5">24h Deadline</th>
+                          <th className="px-3 py-2.5">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {settlementsData.shopQueues.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
+                              Zero pending settlements! All platform-collected shop payouts are up to date.
+                            </td>
+                          </tr>
+                        ) : (
+                          settlementsData.shopQueues.map((q) => {
+                            const dueMs = q.earliest_due_at
+                              ? new Date(q.earliest_due_at).getTime() - Date.now()
+                              : null;
+                            const isOverdue = q.overdue_count > 0 || (dueMs !== null && dueMs <= 0);
+                            return (
+                              <React.Fragment key={q.shop_id}>
+                                <tr>
+                                  <td className="px-3 py-2.5">
+                                    <p className="font-bold text-slate-900">{q.shop_name}</p>
+                                    <p className="text-[11px] text-slate-500">
+                                      /shop/{q.shop_slug} • {q.contact_phone}
+                                    </p>
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <p className="font-mono font-semibold text-slate-900">
+                                      {q.payout_upi_id || q.upi_id || 'No UPI ID saved'}
+                                    </p>
+                                    {q.payout_bank_account && (
+                                      <p className="font-mono text-[10px] text-slate-500">
+                                        A/C: {q.payout_bank_account} • {q.payout_bank_ifsc || 'No IFSC'}
+                                      </p>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2.5 font-semibold">{q.pending_count}</td>
+                                  <td className="px-3 py-2.5 text-sm font-extrabold text-blue-700">
+                                    ₹{Number(q.pending_amount_inr).toFixed(2)}
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <span
+                                      className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                        isOverdue
+                                          ? 'bg-rose-100 text-rose-700'
+                                          : 'bg-amber-50 text-amber-800'
+                                      }`}
+                                    >
+                                      {q.earliest_due_at
+                                        ? isOverdue
+                                          ? `OVERDUE (${new Date(q.earliest_due_at).toLocaleString()})`
+                                          : `Due ${new Date(q.earliest_due_at).toLocaleString()}`
+                                        : 'Within 24h'}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSettleShopId(
+                                          settleShopId === q.shop_id ? null : q.shop_id,
+                                        );
+                                        setSettleForm({
+                                          payoutMethod:
+                                            q.payout_upi_id || q.upi_id
+                                              ? 'upi'
+                                              : q.payout_bank_account
+                                                ? 'bank_transfer'
+                                                : 'manual',
+                                          payoutReference: '',
+                                          notes: '',
+                                        });
+                                      }}
+                                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                    >
+                                      {settleShopId === q.shop_id ? 'Close' : 'Mark Settled (UTR)'}
+                                    </button>
+                                  </td>
+                                </tr>
+                                {settleShopId === q.shop_id && (
+                                  <tr className="bg-emerald-50/50">
+                                    <td colSpan={6} className="px-4 py-3">
+                                      <form
+                                        onSubmit={submitShopSettlement}
+                                        className="grid gap-3 sm:grid-cols-4 items-end"
+                                      >
+                                        <div>
+                                          <label className="block text-[11px] font-semibold text-slate-700">
+                                            Payout Method
+                                          </label>
+                                          <select
+                                            value={settleForm.payoutMethod}
+                                            onChange={(e) =>
+                                              setSettleForm((f) => ({
+                                                ...f,
+                                                payoutMethod: e.target.value as
+                                                  | 'upi'
+                                                  | 'bank_transfer'
+                                                  | 'cashfree_payout'
+                                                  | 'manual',
+                                              }))
+                                            }
+                                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                          >
+                                            <option value="upi">UPI Transfer</option>
+                                            <option value="bank_transfer">Bank IMPS / NEFT</option>
+                                            <option value="cashfree_payout">Gateway Payout</option>
+                                            <option value="manual">Manual Counter Settlement</option>
+                                          </select>
+                                        </div>
+                                        <div>
+                                          <label className="block text-[11px] font-semibold text-slate-700">
+                                            UTR / Payout Reference *
+                                          </label>
+                                          <input
+                                            type="text"
+                                            required
+                                            minLength={3}
+                                            value={settleForm.payoutReference}
+                                            onChange={(e) =>
+                                              setSettleForm((f) => ({
+                                                ...f,
+                                                payoutReference: e.target.value,
+                                              }))
+                                            }
+                                            placeholder="e.g. UTR4321987654"
+                                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                                          />
+                                        </div>
+                                        <div>
+                                          <label className="block text-[11px] font-semibold text-slate-700">
+                                            Note (Optional)
+                                          </label>
+                                          <input
+                                            type="text"
+                                            value={settleForm.notes}
+                                            onChange={(e) =>
+                                              setSettleForm((f) => ({
+                                                ...f,
+                                                notes: e.target.value,
+                                              }))
+                                            }
+                                            placeholder="24h batch settlement"
+                                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                          />
+                                        </div>
+                                        <button
+                                          type="submit"
+                                          disabled={settleBusy}
+                                          className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                        >
+                                          {settleBusy
+                                            ? 'Settling...'
+                                            : `Confirm Settle ₹${Number(q.pending_amount_inr).toFixed(2)}`}
+                                        </button>
+                                      </form>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Recent Completed Settlement Batches ({settlementsData.settlementHistory.length})
+                  </h2>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Batch Code</th>
+                          <th className="px-3 py-2">Shop</th>
+                          <th className="px-3 py-2">Orders</th>
+                          <th className="px-3 py-2">Payout</th>
+                          <th className="px-3 py-2">Destination</th>
+                          <th className="px-3 py-2">UTR / Reference</th>
+                          <th className="px-3 py-2">Settled At</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {settlementsData.settlementHistory.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="px-3 py-6 text-center text-slate-500">
+                              No settlement batches recorded yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          settlementsData.settlementHistory.map((h) => (
+                            <tr key={h.id}>
+                              <td className="px-3 py-2 font-mono font-bold">{h.settlement_code}</td>
+                              <td className="px-3 py-2 font-semibold">{h.shop_name}</td>
+                              <td className="px-3 py-2">{h.payment_count}</td>
+                              <td className="px-3 py-2 font-bold text-emerald-700">
+                                ₹{Number(h.net_payout_amount).toFixed(2)}
+                              </td>
+                              <td className="px-3 py-2">{h.payout_destination}</td>
+                              <td className="px-3 py-2 font-mono">{h.payout_reference}</td>
+                              <td className="px-3 py-2">
+                                {new Date(h.settled_at).toLocaleString()}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
 

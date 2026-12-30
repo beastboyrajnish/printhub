@@ -553,7 +553,9 @@ export class OrdersService {
               s.upi_id, s.upi_qr_storage_key, s.cash_policy,
               p.verification_status, p.customer_reference, p.verification_note,
               p.refund_instructions, p.payment_timestamp, p.verification_timestamp,
-              p.provider_name, p.gateway_order_id, p.gateway_payment_id, p.gateway_refund_id
+              p.provider_name, p.gateway_order_id, p.gateway_payment_id, p.gateway_refund_id,
+              p.gateway_source, p.settlement_status, p.settlement_due_at,
+              p.settled_at, p.settlement_reference
        FROM orders o
        JOIN shops s ON s.id = o.shop_id
        JOIN payments p ON p.order_id = o.id
@@ -639,6 +641,11 @@ export class OrdersService {
         gatewayOrderId: order.gateway_order_id,
         gatewayPaymentId: order.gateway_payment_id,
         gatewayRefundId: order.gateway_refund_id,
+        gatewaySource: order.gateway_source,
+        settlementStatus: order.settlement_status,
+        settlementDueAt: order.settlement_due_at,
+        settledAt: order.settled_at,
+        settlementReference: order.settlement_reference,
       },
       items: itemsRes.rows,
       privacy: {

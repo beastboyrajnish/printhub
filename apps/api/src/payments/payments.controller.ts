@@ -61,8 +61,17 @@ export class PaymentsController {
   }
 
   @Post('track/:token/gateway/order')
-  createCustomerGatewayOrder(@Param('token') token: string) {
-    return this.payments.createCustomerRazorpayOrder(token);
+  createCustomerGatewayOrder(
+    @Param('token') token: string,
+    @Req() req: Request,
+    @Body() body?: { returnOrigin?: string },
+  ) {
+    const originHeader =
+      typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    return this.payments.createCustomerRazorpayOrder(
+      token,
+      body?.returnOrigin || originHeader,
+    );
   }
 
   @Post('track/:token/gateway/verify')
@@ -90,8 +99,17 @@ export class PaymentsController {
   }
 
   @Post('track/:token/razorpay/order')
-  createCustomerRazorpayOrder(@Param('token') token: string) {
-    return this.payments.createCustomerRazorpayOrder(token);
+  createCustomerRazorpayOrder(
+    @Param('token') token: string,
+    @Req() req: Request,
+    @Body() body?: { returnOrigin?: string },
+  ) {
+    const originHeader =
+      typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    return this.payments.createCustomerRazorpayOrder(
+      token,
+      body?.returnOrigin || originHeader,
+    );
   }
 
   @Post('track/:token/razorpay/verify')
@@ -131,6 +149,13 @@ export class PaymentsController {
   @Get()
   listPayments(@CurrentUser() user: JwtUserPayload) {
     return this.payments.listShopPayments(user.shopId!);
+  }
+
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('shopkeeper', 'staff')
+  @Get('settlements/me')
+  getMySettlements(@CurrentUser() user: JwtUserPayload) {
+    return this.payments.getShopSettlementSummary(user.shopId!);
   }
 
   @UseGuards(AuthGuard, RolesGuard)

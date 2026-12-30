@@ -36,6 +36,7 @@ import {
   PrintQueuePanel,
 } from '@/components/dashboard/PrinterPanels';
 import {
+  MerchantSettlementsPanel,
   PricingSettingsPanel,
   SubscriptionPanel,
   UpiAndProfilePanel,
@@ -51,6 +52,7 @@ type DashboardView =
   | 'print_queue'
   | 'pricing'
   | 'upi_qr'
+  | 'settlements'
   | 'qr_poster'
   | 'profile'
   | 'subscription'
@@ -444,6 +446,7 @@ export default function ShopkeeperDashboardPage() {
     { id: 'print_queue', label: 'Print Queue', icon: <ListOrdered className="h-4 w-4" /> },
     { id: 'pricing', label: 'Pricing Settings', icon: <IndianRupee className="h-4 w-4" /> },
     { id: 'upi_qr', label: 'Payments & UPI QR', icon: <QrCode className="h-4 w-4" /> },
+    { id: 'settlements', label: 'Online 24h Payouts', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'qr_poster', label: 'Unique QR Theme Studio', icon: <Sparkles className="h-4 w-4" /> },
     { id: 'profile', label: 'Shop Profile & Branding', icon: <Store className="h-4 w-4" /> },
     { id: 'subscription', label: 'Subscription', icon: <CreditCard className="h-4 w-4" /> },
@@ -1166,6 +1169,13 @@ export default function ShopkeeperDashboardPage() {
               shop={shop}
               mode="upi"
               onSaved={() => loadAll(auth.accessToken, auth.user.role)}
+            />
+          )}
+
+          {view === 'settlements' && (
+            <MerchantSettlementsPanel
+              token={auth.accessToken}
+              onOpenPayoutSettings={() => setView('upi_qr')}
             />
           )}
 

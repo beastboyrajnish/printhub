@@ -127,6 +127,27 @@ export class AdminController {
     return this.admin.refundOrderPayment(orderId, user.sub, body?.note);
   }
 
+  @Get('settlements')
+  getSettlements() {
+    return this.admin.getSettlementDashboard();
+  }
+
+  @Post('settlements/settle-shop')
+  settleShop(
+    @CurrentUser() user: JwtUserPayload,
+    @Body()
+    body: {
+      shopId: string;
+      paymentIds?: string[];
+      payoutMethod?: 'upi' | 'bank_transfer' | 'cashfree_payout' | 'manual';
+      payoutDestination?: string;
+      payoutReference: string;
+      notes?: string;
+    },
+  ) {
+    return this.admin.settleShopPayments(user.sub, body);
+  }
+
   @Get('complaints')
   listComplaints() {
     return this.admin.listComplaints();
