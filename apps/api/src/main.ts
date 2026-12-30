@@ -24,7 +24,8 @@ async function bootstrap() {
         allowedOrigins.includes(origin) ||
         /^https:\/\/([a-z0-9-]+-)?printhub-web\.rajnishkumargupta977\.workers\.dev$/i.test(
           origin,
-        )
+        ) ||
+        /^https:\/\/(www\.)?printthub\.in$/i.test(origin)
       ) {
         callback(null, true);
         return;

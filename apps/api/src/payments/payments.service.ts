@@ -65,7 +65,10 @@ export class PaymentsService {
         const isHttp = parsed.protocol === 'http:' || parsed.protocol === 'https:';
         const isLocal = host === 'localhost' || host === '127.0.0.1';
         const isPreviewOrHosted =
-          host.endsWith('.workers.dev') || host.endsWith('.vercel.app');
+          host.endsWith('.workers.dev') ||
+          host.endsWith('.vercel.app') ||
+          host === 'printthub.in' ||
+          host === 'www.printthub.in';
         let matchesConfigured = false;
         try {
           const appHost = new URL(this.env.appPublicUrl).hostname.toLowerCase();

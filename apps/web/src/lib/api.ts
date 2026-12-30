@@ -1,13 +1,17 @@
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
+function shouldUseSameOriginProxy(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return (
+    /^[a-z0-9-]+-printhub-web\.rajnishkumargupta977\.workers\.dev$/i.test(host) ||
+    /^(www\.)?printthub\.in$/i.test(host)
+  );
+}
+
 function getRuntimeApiBase(): string {
-  if (
-    typeof window !== 'undefined' &&
-    /^[a-z0-9-]+-printhub-web\.rajnishkumargupta977\.workers\.dev$/i.test(
-      window.location.hostname,
-    )
-  ) {
+  if (shouldUseSameOriginProxy()) {
     return '/api/proxy';
   }
   return API_URL;
@@ -15,13 +19,7 @@ function getRuntimeApiBase(): string {
 
 export function resolveApiAssetUrl(url?: string | null): string | null {
   if (!url) return null;
-  if (
-    typeof window !== 'undefined' &&
-    /^[a-z0-9-]+-printhub-web\.rajnishkumargupta977\.workers\.dev$/i.test(
-      window.location.hostname,
-    ) &&
-    /^https?:\/\//i.test(url)
-  ) {
+  if (shouldUseSameOriginProxy() && /^https?:\/\//i.test(url)) {
     try {
       const parsed = new URL(url);
       if (parsed.origin !== window.location.origin) {

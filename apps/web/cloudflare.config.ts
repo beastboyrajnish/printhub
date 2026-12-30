@@ -6,6 +6,7 @@ export default defineConfig({
     name: "printhub-web",
     entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: "2026-12-18",
+    domains: ["printthub.in", "www.printthub.in"],
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",
